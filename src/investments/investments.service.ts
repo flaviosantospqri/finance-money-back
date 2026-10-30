@@ -241,6 +241,10 @@ export class InvestmentsService {
         );
         const old = found.rows[0];
         if (!old) throw new NotFoundException('Movimentação não encontrada.');
+        if (old.transfer_id && input.type && input.type !== old.transaction_type)
+          throw new BadRequestException(
+            'O tipo de uma movimentação vinculada a transferência entre aplicações não pode ser alterado.',
+          );
         const type = input.type ?? old.transaction_type;
         const amount = input.amount ?? old.amount;
         const notes =
