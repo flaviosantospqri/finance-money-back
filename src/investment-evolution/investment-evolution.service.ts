@@ -59,7 +59,7 @@ export class InvestmentEvolutionService {
          GROUP BY 1
        ), positions AS (
          SELECT mo.month_start,mo.month_end,
-           COALESCE((SELECT SUM(CASE WHEN t.transaction_type IN ('contribution','income') THEN t.amount WHEN t.transaction_type IN ('withdrawal','refund') THEN -t.amount ELSE t.amount END)
+           COALESCE((SELECT SUM(CASE WHEN t.transaction_type IN ('contribution','income') THEN t.amount WHEN t.transaction_type='withdrawal' THEN -t.amount ELSE t.amount END)
              FROM movements t WHERE t.application_id IN (SELECT id FROM selected) AND t.occurred_at<=mo.month_end),0) AS ending_balance
          FROM months mo
        )
@@ -80,7 +80,7 @@ export class InvestmentEvolutionService {
     const rows = await this.monthly(query);
     const { from, to } = await this.range(query);
     const opening = await this.database.query(
-      `SELECT COALESCE(SUM(CASE WHEN t.transaction_type IN ('contribution','income') THEN t.amount WHEN t.transaction_type IN ('withdrawal','refund') THEN -t.amount ELSE t.amount END),0)::numeric(14,2)::text AS balance
+      `SELECT COALESCE(SUM(CASE WHEN t.transaction_type IN ('contribution','income') THEN t.amount WHEN t.transaction_type='withdrawal' THEN -t.amount ELSE t.amount END),0)::numeric(14,2)::text AS balance
        FROM investment_transactions t JOIN investment_applications a ON a.id=t.application_id
        WHERE t.deleted_at IS NULL AND a.deleted_at IS NULL AND t.occurred_at<$1::date AND ($2::uuid IS NULL OR a.account_id=$2) AND ($3::uuid IS NULL OR a.id=$3)`,
       [`${from}-01`, query.accountId ?? null, query.applicationId ?? null],
