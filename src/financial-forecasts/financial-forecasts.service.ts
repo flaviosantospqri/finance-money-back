@@ -206,10 +206,10 @@ export class FinancialForecastsService {
           to_char(f.due_date,'YYYY-MM-DD') AS "dueDate",
           f.category_id AS "categoryId", concat_ws(' / ', parent_category.name, c.name) AS "categoryName", category_destination.name AS "categoryDestinationName", f.account_id AS "accountId", a.name AS "accountName",
           f.destination_id AS "destinationId", d.name AS "destinationName", f.group_id AS "groupId", fg.name AS "groupName", f.notes,
-          CASE WHEN f.retained_at IS NOT NULL THEN COALESCE(f.retained_amount,0) ELSE COALESCE(r.realized,0) END::text AS realized,
-          CASE WHEN f.retained_at IS NOT NULL THEN to_char(f.retained_at,'YYYY-MM-DD') ELSE to_char(r.realized_at,'YYYY-MM-DD') END AS "realizedAt",
+          CASE WHEN f.retained_at IS NOT NULL THEN GREATEST(COALESCE(f.retained_amount,0),COALESCE(r.realized,0)) ELSE COALESCE(r.realized,0) END::text AS realized,
+          CASE WHEN r.forecast_id IS NOT NULL THEN to_char(r.realized_at,'YYYY-MM-DD') WHEN f.retained_at IS NOT NULL THEN to_char(f.retained_at,'YYYY-MM-DD') ELSE NULL END AS "realizedAt",
           CASE WHEN f.closed_at IS NOT NULL OR f.cancelled_at IS NOT NULL OR f.retained_at IS NOT NULL THEN '0' ELSE GREATEST((CASE WHEN f.amount_type='income_percentage' THEN ROUND(COALESCE(mi.amount,0)*f.percentage/100,2) ELSE f.amount END)-COALESCE(r.realized,0),0)::text END AS pending,
-          (f.retained_at IS NULL AND COALESCE(r.realized,0)>(CASE WHEN f.amount_type='income_percentage' THEN ROUND(COALESCE(mi.amount,0)*f.percentage/100,2) ELSE f.amount END)) AS divergence, f.closed_at IS NOT NULL AS closed, f.retained_at IS NOT NULL AS retained, r.forecast_id IS NOT NULL AS "hasReconciliation",
+          (COALESCE(r.realized,0)>(CASE WHEN f.amount_type='income_percentage' THEN ROUND(COALESCE(mi.amount,0)*f.percentage/100,2) ELSE f.amount END)) AS divergence, f.closed_at IS NOT NULL AS closed, f.retained_at IS NOT NULL AS retained, r.forecast_id IS NOT NULL AS "hasReconciliation",
           CASE WHEN f.cancelled_at IS NOT NULL THEN 'cancelled' WHEN f.closed_at IS NOT NULL OR f.retained_at IS NOT NULL OR (f.amount_type='income_percentage' AND ROUND(COALESCE(mi.amount,0)*f.percentage/100,2)=0) OR ((CASE WHEN f.amount_type='income_percentage' THEN ROUND(COALESCE(mi.amount,0)*f.percentage/100,2) ELSE f.amount END)>0 AND COALESCE(r.realized,0)>=(CASE WHEN f.amount_type='income_percentage' THEN ROUND(COALESCE(mi.amount,0)*f.percentage/100,2) ELSE f.amount END)) THEN 'realized'
             WHEN COALESCE(r.realized,0)>0 THEN 'partial'
             WHEN f.due_date < CURRENT_DATE THEN 'overdue' ELSE 'pending' END AS status
@@ -724,14 +724,11 @@ export class FinancialForecastsService {
       const unavailable = await client.query(
         `SELECT 1 FROM financial_forecasts f
          WHERE f.id=$1 AND f.cancelled_at IS NOT NULL
-         UNION ALL
-         SELECT 1 FROM forecast_reconciliations r
-         WHERE r.forecast_id=$1 AND r.deleted_at IS NULL
          LIMIT 1`,
         [id],
       );
       if (unavailable.rowCount)
-        throw new BadRequestException('Uma previsão cancelada ou conciliada não pode ser retida.');
+        throw new BadRequestException('Uma previsão cancelada não pode ser retida.');
       await client.query(
         `UPDATE financial_forecasts SET retained_at=$2::date,retained_amount=$3,
          closed_at=NULL,closure_reason=NULL,updated_at=NOW() WHERE id=$1`,
