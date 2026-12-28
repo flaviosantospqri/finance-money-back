@@ -698,9 +698,12 @@ export class FinancialForecastsService {
         id: string;
         kind: string;
         retained_at: Date | null;
+        due_date: string;
+        is_past: boolean;
+        closed_at: Date | null;
         calculated_amount: string;
       }>(
-        `SELECT f.id,f.kind,f.retained_at,
+        `SELECT f.id,f.kind,f.retained_at,f.due_date::text AS due_date,f.due_date<CURRENT_DATE AS is_past,f.closed_at,
           (CASE WHEN f.amount_type='income_percentage' THEN ROUND(COALESCE((
             SELECT SUM(i.amount) FROM financial_forecasts i
             WHERE i.kind='income' AND i.deleted_at IS NULL AND i.cancelled_at IS NULL
@@ -716,9 +719,11 @@ export class FinancialForecastsService {
       if (row.kind !== 'expense')
         throw new BadRequestException('Somente uma despesa prevista pode ser retida na fonte.');
       if (row.retained_at) return { retained: true };
+      if (row.closed_at && !row.is_past)
+        throw new BadRequestException('Somente previsões encerradas com vencimento passado podem ser retidas.');
       const unavailable = await client.query(
         `SELECT 1 FROM financial_forecasts f
-         WHERE f.id=$1 AND (f.cancelled_at IS NOT NULL OR f.closed_at IS NOT NULL)
+         WHERE f.id=$1 AND f.cancelled_at IS NOT NULL
          UNION ALL
          SELECT 1 FROM forecast_reconciliations r
          WHERE r.forecast_id=$1 AND r.deleted_at IS NULL
@@ -726,10 +731,11 @@ export class FinancialForecastsService {
         [id],
       );
       if (unavailable.rowCount)
-        throw new BadRequestException('Uma previsão encerrada ou conciliada não pode ser retida.');
+        throw new BadRequestException('Uma previsão cancelada ou conciliada não pode ser retida.');
       await client.query(
-        'UPDATE financial_forecasts SET retained_at=NOW(),retained_amount=$2,updated_at=NOW() WHERE id=$1',
-        [id, row.calculated_amount],
+        `UPDATE financial_forecasts SET retained_at=$2::date,retained_amount=$3,
+         closed_at=NULL,closure_reason=NULL,updated_at=NOW() WHERE id=$1`,
+        [id, row.is_past ? row.due_date : new Date(), row.calculated_amount],
       );
       return { retained: true };
     });
