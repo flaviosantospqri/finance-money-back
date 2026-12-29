@@ -27,6 +27,7 @@ import { forecastIncomePercentageSchema } from './migrations/013-forecast-income
 import { categoryNameScopeSchema } from './migrations/014-category-name-scope.js';
 import { forecastIncomePercentageZeroSchema } from './migrations/015-forecast-income-percentage-zero.js';
 import { forecastRetentionSchema } from './migrations/016-forecast-retention.js';
+import { financialClosingsSchema } from './migrations/017-financial-closings.js';
 
 @Injectable()
 export class DatabaseService implements OnModuleInit, OnModuleDestroy {
@@ -249,6 +250,18 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
           ['016-forecast-retention'],
         );
         this.logger.log('Applied database migration 016-forecast-retention.');
+      }
+      const financialClosingsApplied = await client.query(
+        'SELECT version FROM schema_migrations WHERE version = $1',
+        ['017-financial-closings'],
+      );
+      if (financialClosingsApplied.rowCount === 0) {
+        await client.query(financialClosingsSchema);
+        await client.query(
+          'INSERT INTO schema_migrations (version) VALUES ($1)',
+          ['017-financial-closings'],
+        );
+        this.logger.log('Applied database migration 017-financial-closings.');
       }
       await client.query('COMMIT');
     } catch (error) {

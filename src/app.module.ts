@@ -11,6 +11,7 @@ import { TransfersModule } from './transfers/transfers.module.js';
 import { FinancialForecastsModule } from './financial-forecasts/financial-forecasts.module.js';
 import { InvestmentsModule } from './investments/investments.module.js';
 import { InvestmentEvolutionModule } from './investment-evolution/investment-evolution.module.js';
+import { FinancialClosingsModule } from './financial-closings/financial-closings.module.js';
 
 export const { ObserveModule, ObserveInstrument } = createObserveModule();
 
@@ -25,6 +26,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     FinancialForecastsModule,
     InvestmentsModule,
     InvestmentEvolutionModule,
+    FinancialClosingsModule,
     // Distributed tracing, auto-correlated logs, request/job metrics, error
     // telemetry, alarms, and more — out of the box. Sign up at https://observe.nestjs.com
     ObserveModule.forRoot({
