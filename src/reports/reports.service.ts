@@ -9,13 +9,21 @@ export class ReportsService {
   async options() {
     const [accounts, categories] = await Promise.all([
       this.db.query(`SELECT id,name,type,institution,opening_balance::text AS "openingBalance",
-        to_char(reference_date,'YYYY-MM-DD') AS "referenceDate",active FROM financial_accounts ORDER BY active DESC,name`),
+        to_char(reference_date,'YYYY-MM-DD') AS "referenceDate",active FROM financial_accounts a
+        WHERE NOT (a.name ~* '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+          AND NOT EXISTS (SELECT 1 FROM cash_book_entries e WHERE e.account_id=a.id AND e.deleted_at IS NULL))
+        ORDER BY active DESC,name`),
       this.db.query(`SELECT c.id,c.name,c.nature,c.active,c.parent_category_id AS "parentCategoryId",
         parent.name AS "parentCategoryName" FROM financial_categories c
         LEFT JOIN financial_categories parent ON parent.id=c.parent_category_id
+        WHERE NOT (c.name ~* '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+          AND NOT EXISTS (SELECT 1 FROM cash_book_entries e WHERE e.category_id=c.id AND e.deleted_at IS NULL))
         ORDER BY c.active DESC,c.nature,parent.name NULLS FIRST,c.name`),
     ]);
-    return { accounts: accounts.rows, categories: categories.rows };
+    return {
+      accounts: accounts.rows.map(row => ({ ...row, name: this.cleanLabel(row.name), institution: row.institution ? this.cleanLabel(row.institution) : null })),
+      categories: categories.rows.map(row => ({ ...row, name: this.cleanLabel(row.name), parentCategoryName: row.parentCategoryName ? this.cleanLabel(row.parentCategoryName) : null })),
+    };
   }
 
   async query(input: ReportQueryDto) {
@@ -23,7 +31,7 @@ export class ReportsService {
     const endExclusiveDate = new Date(`${input.endDate}T00:00:00Z`);
     endExclusiveDate.setUTCDate(endExclusiveDate.getUTCDate() + 1);
     const endExclusive = endExclusiveDate.toISOString().slice(0, 10);
-    const accountIds = input.accountIds?.length ? [...new Set(input.accountIds)] : null;
+    const accountIds = input.accountIds === undefined ? null : [...new Set(input.accountIds)];
     if (accountIds) {
       const accounts = await this.db.query<{ id: string }>('SELECT id FROM financial_accounts WHERE id=ANY($1::uuid[])', [accountIds]);
       if (accounts.rowCount !== accountIds.length) throw new BadRequestException('Uma ou mais contas selecionadas não estão disponíveis. Atualize a lista e tente novamente.');
@@ -60,11 +68,18 @@ export class ReportsService {
          AND ($6::text IS NULL OR e.description ILIKE '%'||$6||'%')
        ORDER BY e.occurred_at,e.created_at,e.id`, parameters,
     );
+    const cleanedRows = entryResult.rows.map(row => ({
+      ...row,
+      description: this.cleanLabel(row.description),
+      account: this.cleanLabel(row.account),
+      category: row.category ? this.cleanLabel(row.category) : null,
+      parentCategory: row.parentCategory ? this.cleanLabel(row.parentCategory) : null,
+    }));
     const allRows = input.reportType === 'movement' && input.movementDirection && input.movementDirection !== 'all'
-      ? entryResult.rows.filter(row => input.movementDirection === 'income'
+      ? cleanedRows.filter(row => input.movementDirection === 'income'
         ? row.type === 'income' || row.type === 'transfer_credit'
         : row.type === 'expense' || row.type === 'transfer_debit')
-      : entryResult.rows;
+      : cleanedRows;
     const income = allRows.filter(row => row.type === 'income').reduce((sum, row) => sum + this.cents(row.amount), 0n);
     const expense = allRows.filter(row => row.type === 'expense').reduce((sum, row) => sum + this.cents(row.amount), 0n);
     const movement = allRows.reduce((sum, row) => sum + (row.type === 'income' || row.type === 'transfer_credit' ? this.cents(row.amount) : -this.cents(row.amount)), 0n);
@@ -123,5 +138,13 @@ export class ReportsService {
     const negative = value < 0n;
     const absolute = negative ? -value : value;
     return `${negative ? '-' : ''}${absolute / 100n}.${String(absolute % 100n).padStart(2, '0')}`;
+  }
+
+  private cleanLabel(value: string) {
+    return value
+      .replace(/[-_\s]*[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, '')
+      .replace(/\s*[-–:|]\s*$/g, '')
+      .replace(/\s{2,}/g, ' ')
+      .trim();
   }
 }
