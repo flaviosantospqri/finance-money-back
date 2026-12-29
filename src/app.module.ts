@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { APP_GUARD } from '@nestjs/core';
 import { ConfigModule } from '@nestjs/config';
 import { createObserveModule } from '@nestjs/observe';
 import { AppController } from './app.controller.js';
@@ -13,6 +14,7 @@ import { InvestmentsModule } from './investments/investments.module.js';
 import { InvestmentEvolutionModule } from './investment-evolution/investment-evolution.module.js';
 import { FinancialClosingsModule } from './financial-closings/financial-closings.module.js';
 import { ReportsModule } from './reports/reports.module.js';
+import { FinancialAccessGuard } from './auth/financial-access.guard.js';
 
 export const { ObserveModule, ObserveInstrument } = createObserveModule();
 
@@ -38,6 +40,6 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     }),
   ],
   controllers: [AppController],
-  providers: [AppService],
+  providers: [AppService, { provide: APP_GUARD, useClass: FinancialAccessGuard }],
 })
 export class AppModule {}
