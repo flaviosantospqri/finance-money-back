@@ -21,7 +21,7 @@ type ClosingSnapshot = {
   netResult: string;
   closingBalance: string;
   entries: ClosingLine[];
-  investments: { date: string; description: string; type: string; account: string; amount: string }[];
+  investments: { date: string; description: string; type: string; account: string; application: string; origin: string | null; notes: string | null; amount: string }[];
   distributions: { name: string; valueType: string; value: string }[];
 };
 
@@ -75,10 +75,10 @@ export class FinancialClosingsService {
        ORDER BY e.occurred_at,e.created_at,e.id`,
       [start, next],
     );
-    const investments = await this.db.query<{ date: string; description: string; type: string; account: string; amount: string }>(
+    const investments = await this.db.query<{ date: string; description: string; type: string; account: string; application: string; origin: string | null; notes: string | null; amount: string }>(
       `SELECT to_char(t.occurred_at,'YYYY-MM-DD') AS date,
          COALESCE(NULLIF(t.origin,''),NULLIF(t.notes,''),t.transaction_type) AS description,t.transaction_type AS type,
-         a.name AS account,t.amount::numeric(14,2)::text AS amount
+         a.name AS account,p.name AS application,t.origin,t.notes,t.amount::numeric(14,2)::text AS amount
        FROM investment_transactions t JOIN investment_applications p ON p.id=t.application_id AND p.deleted_at IS NULL
        JOIN financial_accounts a ON a.id=p.account_id AND a.active=TRUE
        WHERE t.deleted_at IS NULL AND t.occurred_at >= $1::date AND t.occurred_at < $2::date
