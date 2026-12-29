@@ -76,7 +76,8 @@ export class FinancialClosingsService {
       [start, next],
     );
     const investments = await this.db.query<{ date: string; description: string; type: string; account: string; amount: string }>(
-      `SELECT to_char(t.occurred_at,'YYYY-MM-DD') AS date,t.description,t.transaction_type AS type,
+      `SELECT to_char(t.occurred_at,'YYYY-MM-DD') AS date,
+         COALESCE(NULLIF(t.origin,''),NULLIF(t.notes,''),t.transaction_type) AS description,t.transaction_type AS type,
          a.name AS account,t.amount::numeric(14,2)::text AS amount
        FROM investment_transactions t JOIN investment_applications p ON p.id=t.application_id AND p.deleted_at IS NULL
        JOIN financial_accounts a ON a.id=p.account_id AND a.active=TRUE
