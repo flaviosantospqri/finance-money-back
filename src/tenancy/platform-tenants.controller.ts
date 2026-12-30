@@ -50,6 +50,55 @@ export class PlatformTenantsController {
     };
   }
 
+  @Get('billing/overview')
+  async billingOverview(@Req() request: PlatformRequest) {
+    this.assertOperator(request);
+    const [plans, signups, totals] = await Promise.all([
+      this.database.query<{ id: string; name: string; monthlyAmountCents: number; annualDiscountPercent: number; active: boolean; features: string[] }>(`
+        SELECT id,name,monthly_amount_cents AS "monthlyAmountCents",annual_discount_percent AS "annualDiscountPercent",active,features
+        FROM billing_plans ORDER BY monthly_amount_cents,id
+      `),
+      this.database.query<{
+        id: string; customerName: string; email: string; planId: string; planName: string; billingCycle: 'monthly' | 'annual';
+        status: string; subscriptionStatus: string | null; tenantId: string | null; createdAt: Date; updatedAt: Date;
+        amountCents: number; paymentStatus: string | null; paymentAt: Date | null;
+      }>(`
+        SELECT s.id,s.customer_name AS "customerName",s.email,s.plan_id AS "planId",p.name AS "planName",
+          s.billing_cycle AS "billingCycle",s.status,sub.status AS "subscriptionStatus",s.tenant_id AS "tenantId",
+          s.created_at AS "createdAt",s.updated_at AS "updatedAt",p.monthly_amount_cents AS "amountCents",
+          payment.provider_status AS "paymentStatus",payment.occurred_at AS "paymentAt"
+        FROM billing_signups s
+        JOIN billing_plans p ON p.id=s.plan_id
+        LEFT JOIN billing_subscriptions sub ON sub.signup_id=s.id
+        LEFT JOIN LATERAL (SELECT provider_status,occurred_at FROM billing_payments WHERE signup_id=s.id ORDER BY occurred_at DESC LIMIT 1) payment ON TRUE
+        ORDER BY s.created_at DESC LIMIT 500
+      `),
+      this.database.query<{ active: string; pending: string; attention: string; cancelled: string; mrrCents: string }>(`
+        WITH latest_payment AS (
+          SELECT DISTINCT ON (signup_id) signup_id,provider_status FROM billing_payments ORDER BY signup_id,occurred_at DESC
+        )
+        SELECT COUNT(*) FILTER (WHERE s.status='active')::text AS active,
+          COUNT(*) FILTER (WHERE s.status IN ('pending','pending_payment'))::text AS pending,
+          COUNT(*) FILTER (WHERE s.status IN ('rejected','error') OR lp.provider_status IN ('rejected','cancelled','refunded','charged_back'))::text AS attention,
+          COUNT(*) FILTER (WHERE s.status='cancelled')::text AS cancelled,
+          COALESCE(SUM(CASE WHEN s.status='active' AND s.billing_cycle='annual'
+            THEN ROUND((p.monthly_amount_cents::numeric*12*(100-p.annual_discount_percent)/100)/12)
+            WHEN s.status='active' THEN p.monthly_amount_cents ELSE 0 END),0)::text AS "mrrCents"
+        FROM billing_signups s JOIN billing_plans p ON p.id=s.plan_id LEFT JOIN latest_payment lp ON lp.signup_id=s.id
+      `),
+    ]);
+    const items = signups.rows.map(row => ({ ...row, amountCents: Number(row.amountCents), createdAt: new Date(row.createdAt).toISOString(), updatedAt: new Date(row.updatedAt).toISOString(), paymentAt: row.paymentAt ? new Date(row.paymentAt).toISOString() : null }));
+    const summary = totals.rows[0];
+    return {
+      summary: {
+        active: Number(summary?.active ?? 0), pending: Number(summary?.pending ?? 0), attention: Number(summary?.attention ?? 0),
+        cancelled: Number(summary?.cancelled ?? 0), mrrCents: Number(summary?.mrrCents ?? 0),
+      },
+      plans: plans.rows.map(plan => ({ ...plan, monthlyAmountCents: Number(plan.monthlyAmountCents), annualDiscountPercent: Number(plan.annualDiscountPercent) })),
+      signups: items,
+    };
+  }
+
   @Post('tenants')
   async provision(@Body() input: ProvisionTenantInput, @Req() request: PlatformRequest) {
     this.assertOperator(request);
