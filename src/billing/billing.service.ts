@@ -47,22 +47,41 @@ export class BillingService implements OnModuleInit {
   private readonly webhookSecret = process.env.MERCADOPAGO_WEBHOOK_SECRET ?? '';
   private readonly apiPublicUrl = process.env.API_PUBLIC_URL ?? '';
   private readonly frontendUrl = process.env.FRONTEND_URL ?? '';
+  private unavailableReason: string | null = null;
 
   constructor(private readonly database: DatabaseService) {}
 
   onModuleInit() {
     const configured = [this.accessToken, this.webhookSecret, this.apiPublicUrl, this.frontendUrl].filter(Boolean).length;
     if (configured === 0) {
-      this.logger.warn('Billing desabilitado: configure credenciais TEST do Mercado Pago e URLs públicas para iniciar a API com a contratação habilitada.');
+      this.unavailableReason = 'A contratação está desabilitada. Configure credenciais TEST do Mercado Pago e as URLs públicas.';
+      this.logger.warn(this.unavailableReason);
       return;
     }
-    if (configured !== 4) throw new Error('Configuração incompleta do Mercado Pago: configure MERCADOPAGO_ACCESS_TOKEN (prefixo TEST-), MERCADOPAGO_WEBHOOK_SECRET, API_PUBLIC_URL e FRONTEND_URL.');
-    if (!this.accessToken.startsWith('TEST-')) throw new Error('Esta entrega aceita somente MERCADOPAGO_ACCESS_TOKEN de teste com prefixo TEST-.');
+    if (configured !== 4) {
+      this.unavailableReason = 'Configuração incompleta do Mercado Pago. Configure o Access Token copiado do ambiente de teste, MERCADOPAGO_WEBHOOK_SECRET, API_PUBLIC_URL e FRONTEND_URL.';
+      this.logger.error(this.unavailableReason);
+      return;
+    }
+    if (!this.accessToken.startsWith('APP_USR-')) {
+      this.unavailableReason = 'Contratação desabilitada: o Access Token precisa estar no formato APP_USR. Copie a credencial do ambiente de teste do Mercado Pago.';
+      this.logger.error(this.unavailableReason);
+      return;
+    }
     for (const [name, value] of [['API_PUBLIC_URL', this.apiPublicUrl], ['FRONTEND_URL', this.frontendUrl]] as const) {
       let url: URL;
-      try { url = new URL(value); } catch { throw new Error(`${name} deve ser uma URL válida.`); }
-      if (url.protocol !== 'https:' && !['localhost', '127.0.0.1'].includes(url.hostname)) throw new Error(`${name} deve usar HTTPS fora do ambiente local.`);
+      try { url = new URL(value); } catch {
+        this.unavailableReason = `${name} deve ser uma URL válida.`;
+        this.logger.error(this.unavailableReason);
+        return;
+      }
+      if (url.protocol !== 'https:' && !['localhost', '127.0.0.1'].includes(url.hostname)) {
+        this.unavailableReason = `${name} deve usar HTTPS fora do ambiente local.`;
+        this.logger.error(this.unavailableReason);
+        return;
+      }
     }
+    this.logger.log('Billing habilitado com credenciais de teste do Mercado Pago.');
   }
 
   async listPlans() {
@@ -299,8 +318,7 @@ export class BillingService implements OnModuleInit {
   }
 
   private assertConfigured() {
-    if (!this.accessToken || !this.webhookSecret || !this.apiPublicUrl || !this.frontendUrl) throw new ServiceUnavailableException('A contratação está temporariamente indisponível. O backend precisa de credenciais TEST do Mercado Pago e das URLs públicas configuradas.');
-    if (!this.accessToken.startsWith('TEST-')) throw new ServiceUnavailableException('A contratação está configurada para aceitar somente credenciais de teste do Mercado Pago.');
+    if (this.unavailableReason) throw new ServiceUnavailableException(this.unavailableReason);
   }
 
   private validateSignup(input: SignupInput): SignupInput & { name: string; email: string; document: string; phone: string } {

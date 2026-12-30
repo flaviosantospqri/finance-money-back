@@ -1,13 +1,13 @@
 # Contratação FllaMoney — configuração de teste
 
-Esta integração só aceita `MERCADOPAGO_ACCESS_TOKEN` com prefixo `TEST-`. Não configure credenciais de produção nesta entrega.
+Para este roteiro, copie `MERCADOPAGO_ACCESS_TOKEN` do seletor **Teste** da aplicação no Mercado Pago. O formato `APP_USR` também pode ser usado em produção, então o prefixo sozinho não identifica o ambiente; confira o seletor antes de copiar. Esta entrega deve ser validada apenas com credenciais de teste.
 
 ## Variáveis locais
 
 Configure as variáveis somente em `fllatech-money-api/.env` (arquivo ignorado pelo Git):
 
 ```dotenv
-MERCADOPAGO_ACCESS_TOKEN=TEST-...
+MERCADOPAGO_ACCESS_TOKEN=APP_USR-...
 MERCADOPAGO_WEBHOOK_SECRET=...
 API_PUBLIC_URL=http://localhost:3000
 FRONTEND_URL=http://localhost:5173

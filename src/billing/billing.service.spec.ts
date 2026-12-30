@@ -8,7 +8,7 @@ import { billingSignupsSchema } from '../database/migrations/023-billing-signups
 
 describe('billing plan amounts and Mercado Pago webhooks', () => {
   beforeEach(() => {
-    vi.stubEnv('MERCADOPAGO_ACCESS_TOKEN', 'TEST-unit-test-token');
+    vi.stubEnv('MERCADOPAGO_ACCESS_TOKEN', 'APP_USR-unit-test-token');
     vi.stubEnv('MERCADOPAGO_WEBHOOK_SECRET', 'unit-test-webhook-secret');
     vi.stubEnv('API_PUBLIC_URL', 'https://api.test.example');
     vi.stubEnv('FRONTEND_URL', 'https://front.test.example');
@@ -20,6 +20,23 @@ describe('billing plan amounts and Mercado Pago webhooks', () => {
     expect(calculatePlanAmountCents(3900, 20, 'annual')).toBe(37440);
     expect(calculatePlanAmountCents(7900, 20, 'annual')).toBe(75840);
     expect(calculatePlanAmountCents(15900, 20, 'annual')).toBe(152640);
+  });
+
+  it('keeps the API available but disables checkout when the Mercado Pago token is invalid', async () => {
+    vi.stubEnv('MERCADOPAGO_ACCESS_TOKEN', 'invalid-token');
+    const query = vi.fn();
+    const service = new BillingService({ query, transaction: vi.fn() } as never);
+    expect(() => service.onModuleInit()).not.toThrow();
+    await expect(service.createSignup({} as never)).rejects.toMatchObject({ status: 503 });
+    expect(query).not.toHaveBeenCalled();
+  });
+
+  it('accepts the APP_USR format used by Mercado Pago test credentials', async () => {
+    const query = vi.fn();
+    const service = new BillingService({ query, transaction: vi.fn() } as never);
+    expect(() => service.onModuleInit()).not.toThrow();
+    await expect(service.createSignup({} as never)).rejects.toMatchObject({ status: 400 });
+    expect(query).not.toHaveBeenCalled();
   });
 
   it('does not provision access from an authorized subscription with an unapproved first charge', async () => {
