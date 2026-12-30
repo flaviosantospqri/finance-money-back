@@ -181,7 +181,7 @@ ALTER TABLE user_email_change_requests ALTER COLUMN tenant_id SET DEFAULT NULLIF
 ALTER TABLE financial_accounts DROP CONSTRAINT IF EXISTS financial_accounts_name_key;
 CREATE UNIQUE INDEX financial_accounts_tenant_name_unique ON financial_accounts(tenant_id, name);
 ALTER TABLE financial_categories DROP CONSTRAINT IF EXISTS financial_categories_name_nature_key;
-CREATE UNIQUE INDEX financial_categories_tenant_name_nature_unique ON financial_categories(tenant_id, name, nature);
+CREATE UNIQUE INDEX financial_categories_tenant_destination_name_nature_unique ON financial_categories(tenant_id, destination_id, name, nature);
 ALTER TABLE forecast_destinations DROP CONSTRAINT IF EXISTS forecast_destinations_name_key;
 CREATE UNIQUE INDEX forecast_destinations_tenant_name_unique ON forecast_destinations(tenant_id, name);
 ALTER TABLE forecast_groups DROP CONSTRAINT IF EXISTS forecast_groups_name_key;
