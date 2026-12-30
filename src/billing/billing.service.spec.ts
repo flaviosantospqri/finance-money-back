@@ -10,6 +10,7 @@ describe('billing plan amounts and Mercado Pago webhooks', () => {
   beforeEach(() => {
     vi.stubEnv('MERCADOPAGO_ACCESS_TOKEN', 'APP_USR-unit-test-token');
     vi.stubEnv('MERCADOPAGO_WEBHOOK_SECRET', 'unit-test-webhook-secret');
+    vi.stubEnv('MERCADOPAGO_TEST_PAYER_EMAIL', 'buyer@testuser.com');
     vi.stubEnv('API_PUBLIC_URL', 'https://api.test.example');
     vi.stubEnv('FRONTEND_URL', 'https://front.test.example');
   });
@@ -37,6 +38,21 @@ describe('billing plan amounts and Mercado Pago webhooks', () => {
     expect(() => service.onModuleInit()).not.toThrow();
     await expect(service.createSignup({} as never)).rejects.toMatchObject({ status: 400 });
     expect(query).not.toHaveBeenCalled();
+  });
+
+  it('creates hosted checkout for the configured test buyer, not the FllaMoney account email', async () => {
+    const query = vi.fn(async () => ({ rows: [] }));
+    const service = new BillingService({ query, transaction: vi.fn() } as never);
+    const fetchMock = vi.fn(async (_url: string | URL, init?: RequestInit) => {
+      expect(typeof init?.body).toBe('string');
+      const body = JSON.parse(init?.body as string) as { payer_email: string };
+      expect(body.payer_email).toBe('buyer@testuser.com');
+      return { ok: true, status: 200, json: async () => ({ id: 'subscription-1', init_point: 'https://www.mercadopago.com/checkout/test' }) };
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const create = (service as unknown as { createProviderSubscription: (id: string, plan: { id: string; name: string; monthly_amount_cents: number; annual_discount_percent: number; features: string[] }, cycle: 'monthly' | 'annual') => Promise<string> }).createProviderSubscription.bind(service);
+    await expect(create('signup-1', { id: 'essencial', name: 'Essencial', monthly_amount_cents: 3900, annual_discount_percent: 20, features: [] }, 'monthly')).resolves.toBe('https://www.mercadopago.com/checkout/test');
+    expect(fetchMock).toHaveBeenCalledOnce();
   });
 
   it('does not provision access from an authorized subscription with an unapproved first charge', async () => {

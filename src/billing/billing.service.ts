@@ -45,6 +45,7 @@ export class BillingService implements OnModuleInit {
   private readonly logger = new Logger(BillingService.name);
   private readonly accessToken = process.env.MERCADOPAGO_ACCESS_TOKEN ?? '';
   private readonly webhookSecret = process.env.MERCADOPAGO_WEBHOOK_SECRET ?? '';
+  private readonly testPayerEmail = process.env.MERCADOPAGO_TEST_PAYER_EMAIL ?? '';
   private readonly apiPublicUrl = process.env.API_PUBLIC_URL ?? '';
   private readonly frontendUrl = process.env.FRONTEND_URL ?? '';
   private unavailableReason: string | null = null;
@@ -52,19 +53,24 @@ export class BillingService implements OnModuleInit {
   constructor(private readonly database: DatabaseService) {}
 
   onModuleInit() {
-    const configured = [this.accessToken, this.webhookSecret, this.apiPublicUrl, this.frontendUrl].filter(Boolean).length;
+    const configured = [this.accessToken, this.webhookSecret, this.testPayerEmail, this.apiPublicUrl, this.frontendUrl].filter(Boolean).length;
     if (configured === 0) {
-      this.unavailableReason = 'A contratação está desabilitada. Configure credenciais TEST do Mercado Pago e as URLs públicas.';
+      this.unavailableReason = 'A contratação está desabilitada. Configure as credenciais de teste do Mercado Pago, o e-mail do comprador de teste e as URLs públicas.';
       this.logger.warn(this.unavailableReason);
       return;
     }
-    if (configured !== 4) {
-      this.unavailableReason = 'Configuração incompleta do Mercado Pago. Configure o Access Token copiado do ambiente de teste, MERCADOPAGO_WEBHOOK_SECRET, API_PUBLIC_URL e FRONTEND_URL.';
+    if (configured !== 5) {
+      this.unavailableReason = 'Configuração incompleta do Mercado Pago. Configure o Access Token da conta vendedora de teste, MERCADOPAGO_WEBHOOK_SECRET, MERCADOPAGO_TEST_PAYER_EMAIL (comprador de teste), API_PUBLIC_URL e FRONTEND_URL.';
       this.logger.error(this.unavailableReason);
       return;
     }
     if (!this.accessToken.startsWith('APP_USR-')) {
       this.unavailableReason = 'Contratação desabilitada: o Access Token precisa estar no formato APP_USR. Copie a credencial do ambiente de teste do Mercado Pago.';
+      this.logger.error(this.unavailableReason);
+      return;
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(this.testPayerEmail)) {
+      this.unavailableReason = 'MERCADOPAGO_TEST_PAYER_EMAIL deve ser o e-mail de uma conta compradora de teste do Mercado Pago.';
       this.logger.error(this.unavailableReason);
       return;
     }
@@ -117,7 +123,7 @@ export class BillingService implements OnModuleInit {
       const existingPlan = existingPlanResult.rows[0];
       if (!existingPlan) throw new ServiceUnavailableException('O plano desta adesão pendente não está mais disponível.');
       const amountCents = calculatePlanAmountCents(Number(existingPlan.monthly_amount_cents), Number(existingPlan.annual_discount_percent), existing.billing_cycle);
-      const checkoutUrl = existing.mercadopago_init_point ?? await this.createProviderSubscription(existing.id, existing.email, existingPlan, existing.billing_cycle);
+      const checkoutUrl = existing.mercadopago_init_point ?? await this.createProviderSubscription(existing.id, existingPlan, existing.billing_cycle);
       await this.database.query('UPDATE billing_signups SET resume_token_hash=$2,updated_at=NOW() WHERE id=$1', [existing.id, createHash('sha256').update(resumeToken).digest('hex')]);
       return { signupId: existing.id, resumeToken, checkoutUrl, status: existing.status, amountCents, currency: 'BRL' };
     }
@@ -140,11 +146,11 @@ export class BillingService implements OnModuleInit {
       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11,'pending_payment')`,
     [signupId, resumeHash, normalized.planId, normalized.billingCycle, normalized.name, doc, normalized.phone.replace(/\D/g, ''), normalized.email, normalized.usageProfile, JSON.stringify(normalized.address), userId]);
     const totalCents = calculatePlanAmountCents(Number(selectedPlan.monthly_amount_cents), Number(selectedPlan.annual_discount_percent), normalized.billingCycle);
-    const checkoutUrl = await this.createProviderSubscription(signupId, normalized.email, selectedPlan, normalized.billingCycle);
+    const checkoutUrl = await this.createProviderSubscription(signupId, selectedPlan, normalized.billingCycle);
     return { signupId, resumeToken, checkoutUrl, status: 'pending', amountCents: totalCents, currency: 'BRL' };
   }
 
-  private async createProviderSubscription(signupId: string, email: string, plan: PlanRow, cycle: BillingCycle) {
+  private async createProviderSubscription(signupId: string, plan: PlanRow, cycle: BillingCycle) {
     const totalCents = calculatePlanAmountCents(Number(plan.monthly_amount_cents), Number(plan.annual_discount_percent), cycle);
     const backUrl = new URL('/contract/return', this.frontendUrl);
     backUrl.searchParams.set('signup', signupId);
@@ -153,7 +159,7 @@ export class BillingService implements OnModuleInit {
       headers: { 'X-Idempotency-Key': signupId },
       body: JSON.stringify({
         reason: `${plan.name} - FllaMoney`,
-        payer_email: email,
+        payer_email: this.testPayerEmail,
         external_reference: signupId,
         status: 'pending',
         back_url: backUrl.toString(),

@@ -9,6 +9,7 @@ Configure as variáveis somente em `fllatech-money-api/.env` (arquivo ignorado p
 ```dotenv
 MERCADOPAGO_ACCESS_TOKEN=APP_USR-...
 MERCADOPAGO_WEBHOOK_SECRET=...
+MERCADOPAGO_TEST_PAYER_EMAIL=email-da-conta-compradora-de-teste
 API_PUBLIC_URL=http://localhost:3000
 FRONTEND_URL=http://localhost:5173
 FRONTEND_ORIGIN=http://localhost:5173
@@ -28,11 +29,12 @@ Habilite os eventos de Assinaturas e Pagamentos. O endpoint verifica `x-signatur
 
 ## Roteiro
 
-1. Inicie a API e o frontend depois de configurar as variáveis. A API registra a migration `023-billing-signups` no fluxo de migrations já existente.
-2. Abra `/contract`, escolha plano e ciclo, informe a conta e endereço e continue ao checkout hospedado.
-3. No checkout de teste, use a conta compradora de teste e um cartão de teste do Mercado Pago.
-4. Depois do retorno, a página consulta a assinatura e as cobranças pelo backend. Aguarde a confirmação da cobrança inicial. O tenant e seu administrador só são ativados quando o pagamento autoritativo está `approved` e o valor/ciclo correspondem ao plano salvo no servidor.
-5. Entre com o e-mail e a senha cadastrados. O fluxo atual continuará exigindo configuração de MFA antes do acesso financeiro.
+1. Crie contas vendedora e compradora de teste do mesmo país. Configure o Access Token da vendedora de teste e defina `MERCADOPAGO_TEST_PAYER_EMAIL` com o e-mail da compradora de teste. O e-mail informado no cadastro FllaMoney permanece como identidade da conta FllaMoney.
+2. Inicie a API e o frontend depois de configurar as variáveis. A API registra a migration `023-billing-signups` no fluxo de migrations já existente.
+3. Abra `/contract`, escolha plano e ciclo, informe a conta e endereço e continue ao checkout hospedado. O backend associa a assinatura ao comprador de teste.
+4. No checkout de teste, entre com a conta compradora de teste e informe um cartão de teste do Mercado Pago.
+5. Depois do retorno, a página consulta a assinatura e as cobranças pelo backend. Aguarde a confirmação da cobrança inicial. O tenant e seu administrador só são ativados quando o pagamento autoritativo está `approved` e o valor/ciclo correspondem ao plano salvo no servidor.
+6. Entre com o e-mail e a senha cadastrados. O fluxo atual continuará exigindo configuração de MFA antes do acesso financeiro.
 
 ## Limites desta entrega
 
