@@ -41,6 +41,8 @@ import { TenantContext } from '../tenancy/tenant-context.js';
 export class DatabaseService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(DatabaseService.name);
   private readonly pool: Pool;
+  private readonly rlsRuntimeRole = 'fllatech_rls_runtime';
+  private useRlsRuntimeRole = false;
 
   constructor(config: ConfigService) {
     const connectionString = config.get<string>('DATABASE_URL');
@@ -64,6 +66,7 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
       await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [
         'fllatech-money-migrations',
       ]);
+      await this.configureRlsRuntimeRole(client);
       await client.query(
         'CREATE TABLE IF NOT EXISTS schema_migrations (version VARCHAR(100) PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW())',
       );
@@ -351,8 +354,7 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
     values: unknown[] = [],
   ): Promise<QueryResult<Row>> {
     const tenantId = TenantContext.current();
-    if (!tenantId) return this.pool.query<Row>(sql, values);
-    return this.withTenantClient(tenantId, (client) => client.query<Row>(sql, values));
+    return this.withTenantClient(tenantId ?? null, (client) => client.query<Row>(sql, values));
   }
 
   async transaction<Result>(
@@ -361,6 +363,7 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
     const client = await this.pool.connect();
     try {
       await client.query('BEGIN');
+      await this.setRlsRuntimeRole(client);
       const tenantId = TenantContext.current();
       if (tenantId) await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantId]);
       const result = await operation(client);
@@ -374,11 +377,12 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  private async withTenantClient<Result>(tenantId: string, operation: (client: PoolClient) => Promise<Result>): Promise<Result> {
+  private async withTenantClient<Result>(tenantId: string | null, operation: (client: PoolClient) => Promise<Result>): Promise<Result> {
     const client = await this.pool.connect();
     try {
       await client.query('BEGIN');
-      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantId]);
+      await this.setRlsRuntimeRole(client);
+      if (tenantId) await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantId]);
       const result = await operation(client);
       await client.query('COMMIT');
       return result;
@@ -388,5 +392,41 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
     } finally {
       client.release();
     }
+  }
+
+  private async configureRlsRuntimeRole(client: PoolClient): Promise<void> {
+    const { rows } = await client.query<{
+      roleName: string;
+      bypassesRls: boolean;
+      isSuperuser: boolean;
+      canCreateRoles: boolean;
+    }>(`SELECT current_user AS "roleName", r.rolbypassrls AS "bypassesRls",
+        r.rolsuper AS "isSuperuser", r.rolcreaterole AS "canCreateRoles"
+      FROM pg_roles r WHERE r.rolname = current_user`);
+    const currentRole = rows[0];
+    if (!currentRole?.bypassesRls && !currentRole?.isSuperuser) return;
+    if (!currentRole.canCreateRoles && !currentRole.isSuperuser) {
+      throw new Error('Database role bypasses RLS and cannot provision the restricted runtime role.');
+    }
+
+    await client.query(`DO $$ BEGIN
+      IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '${this.rlsRuntimeRole}') THEN
+        CREATE ROLE ${this.rlsRuntimeRole} NOLOGIN NOBYPASSRLS;
+      ELSE
+        ALTER ROLE ${this.rlsRuntimeRole} NOLOGIN NOBYPASSRLS;
+      END IF;
+    END $$`);
+    await client.query(`GRANT ${this.rlsRuntimeRole} TO CURRENT_USER`);
+    await client.query(`GRANT USAGE ON SCHEMA public TO ${this.rlsRuntimeRole}`);
+    await client.query(`GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO ${this.rlsRuntimeRole}`);
+    await client.query(`GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA public TO ${this.rlsRuntimeRole}`);
+    await client.query(`ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO ${this.rlsRuntimeRole}`);
+    await client.query(`ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE, SELECT, UPDATE ON SEQUENCES TO ${this.rlsRuntimeRole}`);
+    this.useRlsRuntimeRole = true;
+    this.logger.warn('Database login bypasses RLS; application queries now run as the restricted FllaTech runtime role.');
+  }
+
+  private async setRlsRuntimeRole(client: PoolClient): Promise<void> {
+    if (this.useRlsRuntimeRole) await client.query(`SET LOCAL ROLE ${this.rlsRuntimeRole}`);
   }
 }
