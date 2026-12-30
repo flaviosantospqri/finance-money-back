@@ -1,0 +1,42 @@
+# Contratação FllaMoney — configuração de teste
+
+Esta integração só aceita `MERCADOPAGO_ACCESS_TOKEN` com prefixo `TEST-`. Não configure credenciais de produção nesta entrega.
+
+## Variáveis locais
+
+Configure as variáveis somente em `fllatech-money-api/.env` (arquivo ignorado pelo Git):
+
+```dotenv
+MERCADOPAGO_ACCESS_TOKEN=TEST-...
+MERCADOPAGO_WEBHOOK_SECRET=...
+API_PUBLIC_URL=http://localhost:3000
+FRONTEND_URL=http://localhost:5173
+FRONTEND_ORIGIN=http://localhost:5173
+```
+
+O token e o segredo de webhook ficam apenas na API. Não coloque esses valores em `fllatech-money/.env`, no browser ou em mensagens de chat. Fora do ambiente local, as URLs públicas devem usar HTTPS.
+
+## Webhook de teste
+
+Cadastre no painel da aplicação de teste Mercado Pago o endpoint:
+
+```text
+{API_PUBLIC_URL}/billing/webhooks/mercadopago
+```
+
+Habilite os eventos de Assinaturas e Pagamentos. O endpoint verifica `x-signature` com HMAC-SHA256 e consulta os recursos no Mercado Pago; eventos recebidos do navegador nunca ativam uma organização. Para webhook do painel alcançar a máquina local, `API_PUBLIC_URL` precisa apontar para um endpoint HTTPS público que encaminhe à API local.
+
+## Roteiro
+
+1. Inicie a API e o frontend depois de configurar as variáveis. A API registra a migration `023-billing-signups` no fluxo de migrations já existente.
+2. Abra `/contract`, escolha plano e ciclo, informe a conta e endereço e continue ao checkout hospedado.
+3. No checkout de teste, use a conta compradora de teste e um cartão de teste do Mercado Pago.
+4. Depois do retorno, a página consulta a assinatura e as cobranças pelo backend. Aguarde a confirmação da cobrança inicial. O tenant e seu administrador só são ativados quando o pagamento autoritativo está `approved` e o valor/ciclo correspondem ao plano salvo no servidor.
+5. Entre com o e-mail e a senha cadastrados. O fluxo atual continuará exigindo configuração de MFA antes do acesso financeiro.
+
+## Limites desta entrega
+
+- Pix permanece indisponível, sem criação de cobrança.
+- Não foram incluídos gerenciamento posterior de alteração/cancelamento de plano, inadimplência, estorno ou recuperação de cobrança.
+- As credenciais e contas de teste não estão no repositório, então o checkout real de ponta a ponta precisa ser validado no ambiente com credenciais TEST.
+- A tabela e as migrations não foram executadas manualmente em banco de produção nesta entrega.

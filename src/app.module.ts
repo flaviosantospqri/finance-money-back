@@ -24,6 +24,7 @@ import { AccessController } from './rbac/access.controller.js';
 import { TenancyService } from './tenancy/tenancy.service.js';
 import { TenantsController } from './tenancy/tenants.controller.js';
 import { PlatformTenantsController } from './tenancy/platform-tenants.controller.js';
+import { BillingModule } from './billing/billing.module.js';
 
 export const { ObserveModule, ObserveInstrument } = createObserveModule();
 
@@ -40,6 +41,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     InvestmentEvolutionModule,
     FinancialClosingsModule,
     ReportsModule,
+    BillingModule,
     // Distributed tracing, auto-correlated logs, request/job metrics, error
     // telemetry, alarms, and more — out of the box. Sign up at https://observe.nestjs.com
     ObserveModule.forRoot({

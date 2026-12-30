@@ -34,6 +34,7 @@ import { rbacSchema } from './migrations/020-rbac.js';
 import { allPermissionIds } from '../auth/permissions.catalog.js';
 import { tenancyFoundationSchema } from './migrations/021-tenancy-foundation.js';
 import { platformBackofficeSchema } from './migrations/022-platform-backoffice.js';
+import { billingSignupsSchema } from './migrations/023-billing-signups.js';
 import { TenantContext } from '../tenancy/tenant-context.js';
 
 @Injectable()
@@ -323,6 +324,14 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
         await client.query(platformBackofficeSchema);
         await client.query('INSERT INTO schema_migrations (version) VALUES ($1)', ['022-platform-backoffice']);
         this.logger.log('Applied database migration 022-platform-backoffice.');
+      }
+      const billingSignupsApplied = await client.query(
+        'SELECT version FROM schema_migrations WHERE version = $1', ['023-billing-signups'],
+      );
+      if (billingSignupsApplied.rowCount === 0) {
+        await client.query(billingSignupsSchema);
+        await client.query('INSERT INTO schema_migrations (version) VALUES ($1)', ['023-billing-signups']);
+        this.logger.log('Applied database migration 023-billing-signups.');
       }
       await client.query('COMMIT');
     } catch (error) {

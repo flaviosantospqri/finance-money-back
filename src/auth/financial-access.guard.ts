@@ -22,6 +22,7 @@ export class FinancialAccessGuard implements CanActivate {
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const request = context.switchToHttp().getRequest<Request>();
     if (request.method === 'GET' && request.path === '/') return true;
+    if (request.path === '/billing/plans' || request.path === '/billing/signups' || request.path === '/billing/webhooks/mercadopago' || /^\/billing\/signups\/[0-9a-f-]+\/status$/i.test(request.path)) return true;
     if (
       (request.method === 'GET' && request.path === '/users/invitations/validate') ||
       (request.method === 'POST' && request.path === '/users/invitations/accept') ||
