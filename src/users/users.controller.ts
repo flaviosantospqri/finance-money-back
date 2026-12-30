@@ -51,6 +51,16 @@ class UpdateRoleDto {
   role!: UserRole;
 }
 
+class UpdateProfileDto {
+  @IsString()
+  @MinLength(2)
+  @MaxLength(100)
+  name!: string;
+
+  @IsIn(knownRoles)
+  role!: UserRole;
+}
+
 class UpdateStatusDto {
   @IsIn([true, false])
   active!: boolean;
@@ -309,6 +319,39 @@ export class UsersController {
       `, [userId, tokenHash]);
       await this.clearResetTokens(userId);
       throw new ServiceUnavailableException('O serviço de e-mail não confirmou o reenvio.');
+    }
+    return { success: true };
+  }
+
+  @Patch(':userId/profile')
+  async updateProfile(
+    @Param('userId') userId: string,
+    @Body() input: UpdateProfileDto,
+    @Req() request: Request,
+  ) {
+    const actor = await this.actor(request);
+    if (actor.id === userId) throw new BadRequestException('Você não pode editar o próprio usuário por esta tela.');
+    const name = input.name.trim();
+    if (name.length < 2) throw new BadRequestException('Informe o nome completo do usuário.');
+    const target = await this.getTarget(userId);
+    try {
+      await this.database.transaction(async (client) => {
+        if (target.role === 'admin' && input.role !== 'admin') {
+          await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', ['user-management-admin-invariant']);
+          await this.ensureAnotherAdmin(client, userId);
+        }
+        await adminApi.adminUpdateUser({
+          headers: fromNodeHeaders(request.headers),
+          body: { userId, data: { name, role: input.role } },
+        });
+        await client.query(`
+          UPDATE user_invitations SET role = $2, updated_at = NOW()
+          WHERE user_id = $1 AND status IN ('pending', 'delivery_failed')
+        `, [userId, input.role]);
+      });
+    } catch (error) {
+      if (error instanceof HttpException) throw error;
+      throw new ServiceUnavailableException('Não foi possível salvar os dados do usuário.');
     }
     return { success: true };
   }
