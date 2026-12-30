@@ -15,7 +15,8 @@ export class FinancialAccessGuard implements CanActivate {
     if (request.method === 'GET' && request.path === '/') return true;
     if (
       (request.method === 'GET' && request.path === '/users/invitations/validate') ||
-      (request.method === 'POST' && request.path === '/users/invitations/accept')
+      (request.method === 'POST' && request.path === '/users/invitations/accept') ||
+      (request.method === 'POST' && request.path === '/users/email-change/verify')
     ) return true;
 
     const identity = await auth.api.getSession({

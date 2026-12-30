@@ -22,6 +22,7 @@ import type { Request } from 'express';
 import type { PoolClient } from 'pg';
 import { auth } from '../auth/auth.js';
 import { DatabaseService } from '../database/database.service.js';
+import { ZohoMailService } from '../notifications/zoho-mail.service.js';
 
 const knownRoles = ['admin', 'user'] as const;
 type UserRole = (typeof knownRoles)[number];
@@ -59,6 +60,19 @@ class UpdateProfileDto {
 
   @IsIn(knownRoles)
   role!: UserRole;
+}
+
+class RequestEmailChangeDto {
+  @IsEmail()
+  @MaxLength(254)
+  email!: string;
+}
+
+class VerifyEmailChangeDto {
+  @IsString()
+  @MinLength(64)
+  @MaxLength(64)
+  token!: string;
 }
 
 class UpdateStatusDto {
@@ -116,7 +130,10 @@ const adminApi = auth.api as unknown as BetterAuthAdminApi;
 
 @Controller('users')
 export class UsersController {
-  constructor(private readonly database: DatabaseService) {}
+  constructor(
+    private readonly database: DatabaseService,
+    private readonly mailer: ZohoMailService,
+  ) {}
 
   @Get()
   async list() {
@@ -356,6 +373,135 @@ export class UsersController {
     return { success: true };
   }
 
+  @Post(':userId/email-change')
+  async requestEmailChange(
+    @Param('userId') userId: string,
+    @Body() input: RequestEmailChangeDto,
+    @Req() request: Request,
+  ) {
+    const actor = await this.actor(request);
+    if (actor.id === userId) throw new BadRequestException('Você não pode alterar o próprio e-mail por esta tela.');
+    const target = await this.getTarget(userId);
+    const email = input.email.trim().toLowerCase();
+    if (email === target.email.toLowerCase()) {
+      await this.database.query('DELETE FROM user_email_change_requests WHERE user_id = $1', [userId]);
+      return { success: true, pending: false };
+    }
+    const duplicate = await this.database.query<{ id: string }>(`
+      SELECT id FROM "user" WHERE LOWER(email) = $1 AND id <> $2 LIMIT 1
+    `, [email, userId]);
+    if (duplicate.rows[0]) throw new ConflictException('Este e-mail já está associado a outra conta.');
+
+    const token = randomBytes(32).toString('hex');
+    const tokenHash = this.hashToken(token);
+    const expiresAt = new Date(Date.now() + 60 * 60 * 1000);
+    await this.database.transaction(async (client) => {
+      await client.query('DELETE FROM user_email_change_requests WHERE user_id = $1', [userId]);
+      await client.query(`
+        INSERT INTO user_email_change_requests (user_id, new_email, token_hash, created_by, expires_at)
+        VALUES ($1, $2, $3, $4, $5)
+      `, [userId, email, tokenHash, actor.id, expiresAt]);
+    });
+
+    try {
+      const verificationUrl = new URL('/verify-email-change', this.frontendOrigin(request));
+      verificationUrl.searchParams.set('token', token);
+      const safeName = target.name.replace(/[<>]/g, '');
+      await this.mailer.send({
+        to: email,
+        subject: 'Confirme a alteração do seu e-mail no FllaMoney',
+        text: `Olá, ${safeName}. Um administrador solicitou a alteração do e-mail de acesso da sua conta FllaMoney para este endereço. Confirme o endereço neste link: ${verificationUrl.toString()}\n\nO link expira em uma hora. Se você não esperava esta alteração, ignore esta mensagem e avise o administrador.`,
+        html: `<p>Olá, ${safeName}.</p><p>Um administrador solicitou a alteração do e-mail de acesso da sua conta FllaMoney para este endereço.</p><p><a href="${verificationUrl.toString()}">Confirmar novo e-mail</a></p><p>O link expira em uma hora. Se você não esperava esta alteração, ignore esta mensagem e avise o administrador.</p>`,
+      });
+    } catch {
+      await this.database.query('DELETE FROM user_email_change_requests WHERE user_id = $1 AND token_hash = $2', [userId, tokenHash]);
+      throw new ServiceUnavailableException('Não foi possível enviar a confirmação para o novo e-mail.');
+    }
+    return { success: true, pending: true };
+  }
+
+  @Post('email-change/verify')
+  async verifyEmailChange(@Body() input: VerifyEmailChangeDto) {
+    if (!this.isValidToken(input.token)) throw new BadRequestException('Este link é inválido ou expirou.');
+    const tokenHash = this.hashToken(input.token);
+    const newInvitationToken = randomBytes(32).toString('hex');
+    const newInvitationTokenHash = this.hashToken(newInvitationToken);
+    const newInvitationExpiry = new Date(Date.now() + 60 * 60 * 1000);
+    let result: { alreadyConfirmed: boolean; pendingInvitation: { userId: string; email: string } | null };
+    try {
+      result = await this.database.transaction(async (client) => {
+        const request = await client.query<{
+          id: string;
+          user_id: string;
+          new_email: string;
+          expires_at: Date;
+          consumed_at: Date | null;
+        }>(`
+          SELECT id, user_id, new_email, expires_at, consumed_at
+          FROM user_email_change_requests
+          WHERE token_hash = $1
+          FOR UPDATE
+        `, [tokenHash]);
+        const emailChange = request.rows[0];
+        if (emailChange?.consumed_at) {
+          return { alreadyConfirmed: true, pendingInvitation: null };
+        }
+        if (!emailChange || new Date(emailChange.expires_at).getTime() <= Date.now()) {
+          throw new BadRequestException('Este link é inválido ou expirou. Solicite uma nova confirmação ao administrador.');
+        }
+        const duplicate = await client.query<{ id: string }>(`
+          SELECT id FROM "user" WHERE LOWER(email) = $1 AND id <> $2 LIMIT 1
+        `, [emailChange.new_email.toLowerCase(), emailChange.user_id]);
+        if (duplicate.rows[0]) throw new ConflictException('Este e-mail já está associado a outra conta.');
+
+        await client.query(`
+          UPDATE "user" SET email = $2, "emailVerified" = TRUE, "updatedAt" = NOW()
+          WHERE id = $1
+        `, [emailChange.user_id, emailChange.new_email]);
+        await client.query('DELETE FROM session WHERE "userId" = $1', [emailChange.user_id]);
+        await client.query('UPDATE user_email_change_requests SET consumed_at = NOW() WHERE id = $1', [emailChange.id]);
+
+        const invitation = await client.query<{ status: string }>(`
+          SELECT status FROM user_invitations WHERE user_id = $1 FOR UPDATE
+        `, [emailChange.user_id]);
+        let pendingInvitation: { userId: string; email: string } | null = null;
+        if (invitation.rows[0] && invitation.rows[0].status !== 'accepted') {
+          await client.query(`
+            DELETE FROM verification WHERE identifier LIKE 'reset-password:%' AND value = $1
+          `, [emailChange.user_id]);
+          await client.query(`
+            UPDATE user_invitations
+            SET email = $2, status = 'pending', token_hash = $3, expires_at = $4,
+              last_sent_at = NOW(), updated_at = NOW()
+            WHERE user_id = $1
+          `, [emailChange.user_id, emailChange.new_email, newInvitationTokenHash, newInvitationExpiry]);
+          pendingInvitation = { userId: emailChange.user_id, email: emailChange.new_email };
+        }
+        return { alreadyConfirmed: false, pendingInvitation };
+      });
+    } catch (error) {
+      if (error instanceof HttpException) throw error;
+      throw new ServiceUnavailableException('Não foi possível confirmar o novo e-mail.');
+    }
+
+    if (result.alreadyConfirmed) return { success: true, alreadyConfirmed: true, invitationDelivery: null };
+
+    const { pendingInvitation } = result;
+    if (pendingInvitation) {
+      try {
+        await this.sendFirstAccess(pendingInvitation.email, newInvitationToken);
+      } catch {
+        await this.database.query(`
+          UPDATE user_invitations SET status = 'delivery_failed', token_hash = NULL, updated_at = NOW()
+          WHERE user_id = $1 AND token_hash = $2
+        `, [pendingInvitation.userId, newInvitationTokenHash]);
+        await this.clearResetTokens(pendingInvitation.userId);
+        return { success: true, invitationDelivery: 'failed' };
+      }
+    }
+    return { success: true, invitationDelivery: pendingInvitation ? 'sent' : null };
+  }
+
   @Patch(':userId/role')
   async updateRole(
     @Param('userId') userId: string,
@@ -533,12 +679,30 @@ export class UsersController {
   private async getTarget(userId: string) {
     const { rows } = await this.database.query<{
       id: string;
+      name: string;
+      email: string;
       role: UserRole;
       banned: boolean | null;
-    }>(`SELECT id, role, banned FROM "user" WHERE id = $1 LIMIT 1`, [userId]);
+    }>(`SELECT id, name, email, role, banned FROM "user" WHERE id = $1 LIMIT 1`, [userId]);
     const target = rows[0];
     if (!target) throw new NotFoundException('Usuário não encontrado.');
     return target;
+  }
+
+  private frontendOrigin(request?: Request) {
+    const configuredOrigins = (process.env.FRONTEND_ORIGIN ?? '')
+      .split(',')
+      .map((value) => value.trim())
+      .filter(Boolean)
+      .map((value) => {
+        try { return new URL(value).origin } catch { return '' }
+      });
+    const requestedOrigin = request?.get('origin');
+    const origin = requestedOrigin && configuredOrigins.includes(requestedOrigin)
+      ? requestedOrigin
+      : configuredOrigins.find((value) => value.startsWith('https://'));
+    if (!origin) throw new ServiceUnavailableException('A origem do frontend não está configurada.');
+    return origin;
   }
 
   private async ensureAnotherAdmin(client: PoolClient, userId: string) {
@@ -565,23 +729,11 @@ export class UsersController {
     });
   }
 
-  private async sendFirstAccess(email: string, invitationToken: string, request: Request) {
-    const configuredOrigins = (process.env.FRONTEND_ORIGIN ?? '')
-      .split(',')
-      .map((value) => value.trim())
-      .filter(Boolean)
-      .map((value) => {
-        try { return new URL(value).origin } catch { return '' }
-      });
-    const requestedOrigin = request.get('origin');
-    const origin = requestedOrigin && configuredOrigins.includes(requestedOrigin)
-      ? requestedOrigin
-      : configuredOrigins.find((value) => value.startsWith('https://'));
-    if (!origin) throw new ServiceUnavailableException('A origem do frontend não está configurada.');
-    const redirectTo = new URL('/accept-invitation', origin);
+  private async sendFirstAccess(email: string, invitationToken: string, request?: Request) {
+    const redirectTo = new URL('/accept-invitation', this.frontendOrigin(request));
     redirectTo.searchParams.set('invitation', invitationToken);
     const result = await auth.api.requestPasswordReset({
-      headers: fromNodeHeaders(request.headers),
+      headers: fromNodeHeaders(request?.headers ?? {}),
       body: { email, redirectTo: redirectTo.toString() },
     });
     if (!result.status) throw new ServiceUnavailableException('O serviço de e-mail não confirmou o envio.');

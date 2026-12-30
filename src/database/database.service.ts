@@ -29,6 +29,7 @@ import { forecastIncomePercentageZeroSchema } from './migrations/015-forecast-in
 import { forecastRetentionSchema } from './migrations/016-forecast-retention.js';
 import { financialClosingsSchema } from './migrations/017-financial-closings.js';
 import { userInvitationsSchema } from './migrations/018-user-invitations.js';
+import { userEmailChangeSchema } from './migrations/019-user-email-change.js';
 
 @Injectable()
 export class DatabaseService implements OnModuleInit, OnModuleDestroy {
@@ -275,6 +276,18 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
           ['018-user-invitations'],
         );
         this.logger.log('Applied database migration 018-user-invitations.');
+      }
+      const userEmailChangeApplied = await client.query(
+        'SELECT version FROM schema_migrations WHERE version = $1',
+        ['019-user-email-change'],
+      );
+      if (userEmailChangeApplied.rowCount === 0) {
+        await client.query(userEmailChangeSchema);
+        await client.query(
+          'INSERT INTO schema_migrations (version) VALUES ($1)',
+          ['019-user-email-change'],
+        );
+        this.logger.log('Applied database migration 019-user-email-change.');
       }
       await client.query('COMMIT');
     } catch (error) {
