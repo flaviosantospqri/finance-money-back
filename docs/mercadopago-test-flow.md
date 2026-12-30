@@ -1,6 +1,6 @@
 # Contratação FllaMoney — configuração de teste
 
-Para este roteiro, copie `MERCADOPAGO_ACCESS_TOKEN` do seletor **Teste** da aplicação no Mercado Pago. O formato `APP_USR` também pode ser usado em produção, então o prefixo sozinho não identifica o ambiente; confira o seletor antes de copiar. Esta entrega deve ser validada apenas com credenciais de teste.
+Para Assinaturas, use uma conta vendedora de teste e uma compradora de teste do mesmo país. A integração de Assinaturas usa o Access Token da conta vendedora de teste; o formato `APP_USR` não distingue sozinho as credenciais de teste e produção. Não use o token da conta real da empresa nesta validação.
 
 ## Variáveis locais
 
@@ -29,7 +29,7 @@ Habilite os eventos de Assinaturas e Pagamentos. O endpoint verifica `x-signatur
 
 ## Roteiro
 
-1. Crie contas vendedora e compradora de teste do mesmo país. Configure o Access Token da vendedora de teste e defina `MERCADOPAGO_TEST_PAYER_EMAIL` com o e-mail da compradora de teste. O e-mail informado no cadastro FllaMoney permanece como identidade da conta FllaMoney.
+1. Crie contas vendedora e compradora de teste do mesmo país. Entre na conta vendedora de teste, crie/associe a aplicação de Assinaturas e configure o Access Token dessa vendedora. Defina `MERCADOPAGO_TEST_PAYER_EMAIL` com o e-mail da compradora de teste. O e-mail informado no cadastro FllaMoney permanece como identidade da conta FllaMoney.
 2. Inicie a API e o frontend depois de configurar as variáveis. A API registra a migration `023-billing-signups` no fluxo de migrations já existente.
 3. Abra `/contract`, escolha plano e ciclo, informe a conta e endereço e continue ao checkout hospedado. O backend associa a assinatura ao comprador de teste.
 4. No checkout de teste, entre com a conta compradora de teste e informe um cartão de teste do Mercado Pago.

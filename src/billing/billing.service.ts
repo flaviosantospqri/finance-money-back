@@ -87,7 +87,7 @@ export class BillingService implements OnModuleInit {
         return;
       }
     }
-    this.logger.log('Billing habilitado com credenciais de teste do Mercado Pago.');
+    this.logger.log('Billing habilitado com Access Token APP_USR e comprador de teste configurados.');
   }
 
   async listPlans() {
