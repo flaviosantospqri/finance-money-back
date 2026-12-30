@@ -26,7 +26,7 @@ const options: BetterAuthOptions = {
   emailAndPassword: {
     enabled: true,
     disableSignUp: true,
-    minPasswordLength: 12,
+    minPasswordLength: 8,
     sendResetPassword: async ({ user, url }) => {
       const fromName = process.env.EMAIL_FROM_NAME ?? 'FllaMoney';
       const safeName = user.name.replace(/[<>]/g, '');
