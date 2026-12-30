@@ -28,6 +28,7 @@ import { categoryNameScopeSchema } from './migrations/014-category-name-scope.js
 import { forecastIncomePercentageZeroSchema } from './migrations/015-forecast-income-percentage-zero.js';
 import { forecastRetentionSchema } from './migrations/016-forecast-retention.js';
 import { financialClosingsSchema } from './migrations/017-financial-closings.js';
+import { userInvitationsSchema } from './migrations/018-user-invitations.js';
 
 @Injectable()
 export class DatabaseService implements OnModuleInit, OnModuleDestroy {
@@ -262,6 +263,18 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
           ['017-financial-closings'],
         );
         this.logger.log('Applied database migration 017-financial-closings.');
+      }
+      const userInvitationsApplied = await client.query(
+        'SELECT version FROM schema_migrations WHERE version = $1',
+        ['018-user-invitations'],
+      );
+      if (userInvitationsApplied.rowCount === 0) {
+        await client.query(userInvitationsSchema);
+        await client.query(
+          'INSERT INTO schema_migrations (version) VALUES ($1)',
+          ['018-user-invitations'],
+        );
+        this.logger.log('Applied database migration 018-user-invitations.');
       }
       await client.query('COMMIT');
     } catch (error) {

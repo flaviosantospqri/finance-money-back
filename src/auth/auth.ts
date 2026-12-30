@@ -30,11 +30,16 @@ const options: BetterAuthOptions = {
     sendResetPassword: async ({ user, url }) => {
       const fromName = process.env.EMAIL_FROM_NAME ?? 'FllaMoney';
       const safeName = user.name.replace(/[<>]/g, '');
+      const isInvitation = new URL(url).searchParams.get('callbackURL')?.includes('/accept-invitation') ?? false;
       await mailer.send({
         to: user.email,
-        subject: 'Acesse sua conta FllaMoney',
-        text: `Olá, ${safeName}. Use este link para definir ou redefinir sua senha: ${url}\n\nSe você não solicitou este acesso, ignore esta mensagem.`,
-        html: `<p>Olá, ${safeName}.</p><p>Use o botão abaixo para definir ou redefinir sua senha:</p><p><a href="${url}">${fromName}: acessar minha conta</a></p><p>Se você não solicitou este acesso, ignore esta mensagem.</p>`,
+        subject: isInvitation ? 'Convite para acessar o FllaMoney' : 'Acesse sua conta FllaMoney',
+        text: isInvitation
+          ? `Olá, ${safeName}. Você recebeu um convite para acessar o FllaMoney. Use este link para definir sua senha e concluir o primeiro acesso: ${url}\n\nO link expira em uma hora. Se você não esperava este convite, ignore esta mensagem.`
+          : `Olá, ${safeName}. Use este link para definir ou redefinir sua senha: ${url}\n\nSe você não solicitou este acesso, ignore esta mensagem.`,
+        html: isInvitation
+          ? `<p>Olá, ${safeName}.</p><p>Você recebeu um convite para acessar o FllaMoney. Use o botão abaixo para definir sua senha e concluir o primeiro acesso:</p><p><a href="${url}">${fromName}: aceitar convite</a></p><p>O link expira em uma hora. Se você não esperava este convite, ignore esta mensagem.</p>`
+          : `<p>Olá, ${safeName}.</p><p>Use o botão abaixo para definir ou redefinir sua senha:</p><p><a href="${url}">${fromName}: acessar minha conta</a></p><p>Se você não solicitou este acesso, ignore esta mensagem.</p>`,
       });
     },
   },

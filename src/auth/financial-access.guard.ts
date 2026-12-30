@@ -13,6 +13,10 @@ export class FinancialAccessGuard implements CanActivate {
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const request = context.switchToHttp().getRequest<Request>();
     if (request.method === 'GET' && request.path === '/') return true;
+    if (
+      (request.method === 'GET' && request.path === '/users/invitations/validate') ||
+      (request.method === 'POST' && request.path === '/users/invitations/accept')
+    ) return true;
 
     const identity = await auth.api.getSession({
       headers: fromNodeHeaders(request.headers),
