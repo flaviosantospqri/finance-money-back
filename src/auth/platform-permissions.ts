@@ -4,6 +4,7 @@ export function platformPermissionForRequest(method: string, path: string): stri
   if (path === '/platform/access/me' && method === 'GET') return platformTenantsManagePermission;
   if (path === '/platform/tenants' && ['GET', 'POST'].includes(method)) return platformTenantsManagePermission;
   if (path === '/platform/billing/overview' && method === 'GET') return platformTenantsManagePermission;
+  if (path === '/platform/billing/provider-health' && method === 'GET') return platformTenantsManagePermission;
   if (/^\/platform\/tenants\/[0-9a-f-]+\/status$/i.test(path) && method === 'PATCH') return platformTenantsManagePermission;
   if (/^\/platform\/tenants\/[0-9a-f-]+\/(support-sessions|resend-owner-invitation)$/i.test(path) && method === 'POST') return platformTenantsManagePermission;
   if (/^\/platform\/support-sessions\/[0-9a-f-]+\/end$/i.test(path) && method === 'POST') return platformTenantsManagePermission;

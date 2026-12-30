@@ -6,6 +6,7 @@ import { DatabaseService } from '../database/database.service.js';
 import { TenancyService } from './tenancy.service.js';
 import { auth } from '../auth/auth.js';
 import { platformRoleHasPermission, platformTenantsManagePermission } from '../auth/platform-permissions.js';
+import { BillingService } from '../billing/billing.service.js';
 
 type PlatformRequest = Request & { authUser?: { id: string; name?: string; email?: string; role?: string }; supportTenantId?: string };
 type ProvisionTenantInput = { name?: string; legalName?: string; cnpj?: string; ownerName?: string; ownerEmail?: string };
@@ -15,7 +16,7 @@ const provisionUser = (input: { body: { email: string; name: string; role: strin
 
 @Controller('platform')
 export class PlatformTenantsController {
-  constructor(private readonly database: DatabaseService, private readonly tenancy: TenancyService) {}
+  constructor(private readonly database: DatabaseService, private readonly tenancy: TenancyService, private readonly billing: BillingService) {}
 
   @Get('access/me')
   platformAccess(@Req() request: PlatformRequest) {
@@ -97,6 +98,12 @@ export class PlatformTenantsController {
       plans: plans.rows.map(plan => ({ ...plan, monthlyAmountCents: Number(plan.monthlyAmountCents), annualDiscountPercent: Number(plan.annualDiscountPercent) })),
       signups: items,
     };
+  }
+
+  @Get('billing/provider-health')
+  providerHealth(@Req() request: PlatformRequest) {
+    this.assertOperator(request);
+    return this.billing.providerHealth();
   }
 
   @Post('tenants')

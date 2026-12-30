@@ -95,6 +95,31 @@ export class BillingService implements OnModuleInit {
     return result.rows.map(plan => ({ id: plan.id, name: plan.name, monthlyAmountCents: Number(plan.monthly_amount_cents), annualDiscountPercent: Number(plan.annual_discount_percent), annualAmountCents: calculatePlanAmountCents(Number(plan.monthly_amount_cents), Number(plan.annual_discount_percent), 'annual'), features: plan.features, currency: 'BRL' }));
   }
 
+  /** Read-only check for platform operators. Never returns provider account data or secrets. */
+  async providerHealth() {
+    const configuration = {
+      accessToken: Boolean(this.accessToken),
+      webhookSecret: Boolean(this.webhookSecret),
+      testPayerEmail: Boolean(this.testPayerEmail),
+      apiPublicUrl: Boolean(this.apiPublicUrl),
+      frontendUrl: Boolean(this.frontendUrl),
+      billingEnabled: this.unavailableReason === null,
+    };
+    if (this.unavailableReason) return { status: 'configuration_incomplete', configuration };
+    try {
+      const response = await fetch('https://api.mercadopago.com/users/me', {
+        headers: { Authorization: `Bearer ${this.accessToken}` },
+        signal: AbortSignal.timeout(12_000),
+      });
+      if (response.ok) return { status: 'connected', configuration };
+      if (response.status === 401 || response.status === 403) return { status: 'credentials_rejected', configuration };
+      if (response.status >= 500) return { status: 'provider_unavailable', configuration };
+      return { status: 'provider_request_rejected', configuration };
+    } catch {
+      return { status: 'provider_unavailable', configuration };
+    }
+  }
+
   async createSignup(input: SignupInput, sessionUser?: { id: string; email: string; twoFactorEnabled?: boolean }) {
     this.assertConfigured();
     const normalized = this.validateSignup(input);
