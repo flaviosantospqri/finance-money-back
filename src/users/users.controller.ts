@@ -23,9 +23,13 @@ import type { PoolClient } from 'pg';
 import { auth } from '../auth/auth.js';
 import { DatabaseService } from '../database/database.service.js';
 import { ZohoMailService } from '../notifications/zoho-mail.service.js';
+import { PermissionsService } from '../auth/permissions.service.js';
 
-const knownRoles = ['admin', 'user'] as const;
-type UserRole = (typeof knownRoles)[number];
+const provisionUser = (input: { body: { email: string; name: string; role: string; data: Record<string, unknown> } }) => (auth.api as unknown as {
+  createUser(input: { body: { email: string; name: string; role: string; data: Record<string, unknown> } }): Promise<{ user: { id: string } }>;
+}).createUser(input);
+
+type UserRole = string;
 type UserStatus =
   | 'Ativo'
   | 'Inativo'
@@ -43,12 +47,16 @@ class InviteUserDto {
   @MaxLength(254)
   email!: string;
 
-  @IsIn(knownRoles)
+  @IsString()
+  @MinLength(1)
+  @MaxLength(100)
   role!: UserRole;
 }
 
 class UpdateRoleDto {
-  @IsIn(knownRoles)
+  @IsString()
+  @MinLength(1)
+  @MaxLength(100)
   role!: UserRole;
 }
 
@@ -58,7 +66,9 @@ class UpdateProfileDto {
   @MaxLength(100)
   name!: string;
 
-  @IsIn(knownRoles)
+  @IsString()
+  @MinLength(1)
+  @MaxLength(100)
   role!: UserRole;
 }
 
@@ -102,6 +112,7 @@ type UserRow = {
   name: string;
   email: string;
   role: UserRole;
+  role_name?: string;
   banned: boolean | null;
   last_access: Date | null;
   invitation_status: string | null;
@@ -118,32 +129,24 @@ type InvitationRow = {
   last_sent_at: Date;
 };
 
-type BetterAuthAdminApi = {
-  createUser(input: { headers: Headers; body: { email: string; name: string; role: UserRole; data: Record<string, unknown> } }): Promise<{ user: { id: string } }>;
-  removeUser(input: { headers: Headers; body: { userId: string } }): Promise<unknown>;
-  adminUpdateUser(input: { headers: Headers; body: { userId: string; data: Record<string, unknown> } }): Promise<unknown>;
-  banUser(input: { headers: Headers; body: { userId: string; banReason: string } }): Promise<unknown>;
-  unbanUser(input: { headers: Headers; body: { userId: string } }): Promise<unknown>;
-};
-
-const adminApi = auth.api as unknown as BetterAuthAdminApi;
-
 @Controller('users')
 export class UsersController {
   constructor(
     private readonly database: DatabaseService,
     private readonly mailer: ZohoMailService,
+    private readonly permissions: PermissionsService,
   ) {}
 
   @Get()
   async list() {
     try {
       const { rows } = await this.database.query<UserRow>(`
-        SELECT u.id, u.name, u.email, u.role, u.banned,
+        SELECT u.id, u.name, u.email, u.role, r.name AS role_name, u.banned,
           MAX(s."updatedAt") AS last_access,
           invitation.status AS invitation_status,
           invitation.expires_at AS invitation_expires_at
         FROM "user" u
+        LEFT JOIN rbac_roles r ON r.id = u.role
         LEFT JOIN session s ON s."userId" = u.id
         LEFT JOIN LATERAL (
           SELECT i.status, i.expires_at
@@ -152,14 +155,15 @@ export class UsersController {
           ORDER BY i.created_at DESC
           LIMIT 1
         ) invitation ON TRUE
-        GROUP BY u.id, invitation.status, invitation.expires_at
+        GROUP BY u.id, r.name, invitation.status, invitation.expires_at
         ORDER BY u.name ASC, u.email ASC
       `);
       return rows.map((user) => ({
         id: user.id,
         name: user.name,
         email: user.email,
-        role: user.role === 'admin' ? 'Administrador' : 'Usuário',
+        roleId: user.role,
+        role: user.role_name ?? user.role,
         status: this.statusOf(user),
         lastAccess: user.last_access?.toISOString() ?? null,
       }));
@@ -168,9 +172,18 @@ export class UsersController {
     }
   }
 
+  @Get('roles')
+  async listRoles() {
+    const { rows } = await this.database.query<{ id: string; name: string; is_system: boolean }>(
+      'SELECT id, name, is_system FROM rbac_roles ORDER BY is_system DESC, name ASC',
+    );
+    return rows.map((role) => ({ id: role.id, name: role.name, isSystem: role.is_system }));
+  }
+
   @Post('invitations')
   async invite(@Body() input: InviteUserDto, @Req() request: Request) {
     const actor = await this.actor(request);
+    await this.assertRoleGrant(actor.id, input.role);
     const email = input.email.trim().toLowerCase();
     const name = input.name.trim();
     if (name.length < 2) throw new BadRequestException('Informe o nome completo.');
@@ -211,8 +224,7 @@ export class UsersController {
     let userId = current?.id;
     if (!userId) {
       try {
-        const created = await adminApi.createUser({
-          headers: fromNodeHeaders(request.headers),
+        const created = await provisionUser({
           body: {
             email,
             name,
@@ -257,10 +269,7 @@ export class UsersController {
     } catch {
       if (!current && userId) {
         try {
-          await adminApi.removeUser({
-            headers: fromNodeHeaders(request.headers),
-            body: { userId },
-          });
+          await this.database.query('UPDATE "user" SET banned = TRUE, "updatedAt" = NOW() WHERE id = $1', [userId]);
         } catch {
           // The account remains banned; it cannot access the application.
         }
@@ -357,10 +366,8 @@ export class UsersController {
           await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', ['user-management-admin-invariant']);
           await this.ensureAnotherAdmin(client, userId);
         }
-        await adminApi.adminUpdateUser({
-          headers: fromNodeHeaders(request.headers),
-          body: { userId, data: { name, role: input.role } },
-        });
+        await this.assertRoleGrant(actor.id, input.role);
+        await client.query('UPDATE "user" SET name = $2, role = $3, "updatedAt" = NOW() WHERE id = $1', [userId, name, input.role]);
         await client.query(`
           UPDATE user_invitations SET role = $2, updated_at = NOW()
           WHERE user_id = $1 AND status IN ('pending', 'delivery_failed')
@@ -511,16 +518,14 @@ export class UsersController {
     const actor = await this.actor(request);
     if (actor.id === userId) throw new BadRequestException('Você não pode alterar o próprio perfil.');
     const target = await this.getTarget(userId);
+    await this.assertRoleGrant(actor.id, input.role);
     try {
       await this.database.transaction(async (client) => {
         if (target.role === 'admin' && input.role !== 'admin') {
           await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', ['user-management-admin-invariant']);
           await this.ensureAnotherAdmin(client, userId);
         }
-        await adminApi.adminUpdateUser({
-          headers: fromNodeHeaders(request.headers),
-          body: { userId, data: { role: input.role } },
-        });
+        await client.query('UPDATE "user" SET role = $2, "updatedAt" = NOW() WHERE id = $1', [userId, input.role]);
         await client.query(`
           UPDATE user_invitations SET role = $2, updated_at = NOW()
           WHERE user_id = $1 AND status IN ('pending', 'delivery_failed')
@@ -551,23 +556,18 @@ export class UsersController {
       }
     }
     try {
-      if (input.active) {
-        await adminApi.unbanUser({
-          headers: fromNodeHeaders(request.headers),
-          body: { userId },
-        });
-      } else {
-        await this.database.transaction(async (client) => {
+      await this.database.transaction(async (client) => {
+        if (input.active) {
+          await client.query(`UPDATE "user" SET banned = FALSE, banReason = NULL, banExpires = NULL, "updatedAt" = NOW() WHERE id = $1`, [userId]);
+        } else {
           if (target.role === 'admin') {
             await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', ['user-management-admin-invariant']);
             await this.ensureAnotherAdmin(client, userId);
           }
-          await adminApi.banUser({
-            headers: fromNodeHeaders(request.headers),
-            body: { userId, banReason: 'Desativado por administrador' },
-          });
-        });
-      }
+          await client.query(`UPDATE "user" SET banned = TRUE, banReason = 'Desativado por administrador', banExpires = NULL, "updatedAt" = NOW() WHERE id = $1`, [userId]);
+          await client.query('DELETE FROM session WHERE "userId" = $1', [userId]);
+        }
+      });
     } catch (error) {
       if (error instanceof HttpException) throw error;
       throw new ServiceUnavailableException('Não foi possível alterar o status do usuário.');
@@ -667,13 +667,23 @@ export class UsersController {
       banned?: boolean;
       twoFactorEnabled?: boolean;
     }) | undefined;
-    if (!user || user.role !== 'admin' || user.banned) {
-      throw new ForbiddenException('Apenas administradores autenticados podem gerenciar usuários.');
+    if (!user || user.banned || !(await this.permissions.has(user.id, 'users.manage'))) {
+      throw new ForbiddenException('Você não pode gerenciar usuários.');
     }
     if (!user.twoFactorEnabled) {
       throw new ForbiddenException('Configure o MFA para gerenciar usuários.');
     }
     return user;
+  }
+
+  private async assertRoleGrant(actorId: string, roleId: string) {
+    const role = await this.database.query<{ id: string }>('SELECT id FROM rbac_roles WHERE id = $1', [roleId]);
+    if (!role.rows[0]) throw new BadRequestException('Selecione um perfil existente.');
+    const grants = await this.permissions.permissionsForRole(roleId);
+    const allowed = await this.permissions.permissionsForUser(actorId);
+    if (grants.some((permission) => !allowed.includes(permission))) {
+      throw new ForbiddenException('Você não pode atribuir um perfil com permissões superiores às suas.');
+    }
   }
 
   private async getTarget(userId: string) {

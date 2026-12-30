@@ -7,9 +7,14 @@ import { fromNodeHeaders } from 'better-auth/node';
 import type { Request } from 'express';
 import { auth } from './auth.js';
 import { requireFinancialAccess } from './financial-access.policy.js';
+import { permissionForRequest } from './permissions.catalog.js';
+import { PermissionsService } from './permissions.service.js';
+import { ForbiddenException } from '@nestjs/common';
 
 @Injectable()
 export class FinancialAccessGuard implements CanActivate {
+  constructor(private readonly permissions: PermissionsService) {}
+
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const request = context.switchToHttp().getRequest<Request>();
     if (request.method === 'GET' && request.path === '/') return true;
@@ -23,14 +28,19 @@ export class FinancialAccessGuard implements CanActivate {
       headers: fromNodeHeaders(request.headers),
       query: { disableCookieCache: true },
     });
-    // Until workspace isolation exists, only the provisioned administrator may
-    // reach the single legacy financial dataset. A normal user has no access.
     const user = identity?.user as ({
+      id?: string;
       role?: string;
       twoFactorEnabled?: boolean;
       banned?: boolean;
     }) | undefined;
     requireFinancialAccess(user ?? null);
+    if (!user?.id) throw new ForbiddenException();
+    if (request.method === 'GET' && request.path === '/access/me') return true;
+    const permission = permissionForRequest(request.method, request.path);
+    if (!permission || !(await this.permissions.has(user.id, permission))) {
+      throw new ForbiddenException('Você não tem permissão para executar esta operação.');
+    }
     return true;
   }
 }

@@ -18,6 +18,9 @@ import { FinancialAccessGuard } from './auth/financial-access.guard.js';
 import { NotificationsController } from './notifications/notifications.controller.js';
 import { ZohoMailService } from './notifications/zoho-mail.service.js';
 import { UsersController } from './users/users.controller.js';
+import { PermissionsService } from './auth/permissions.service.js';
+import { RbacController } from './rbac/rbac.controller.js';
+import { AccessController } from './rbac/access.controller.js';
 
 export const { ObserveModule, ObserveInstrument } = createObserveModule();
 
@@ -42,7 +45,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
       serviceId: 'fllatech-money-api',
     }),
   ],
-  controllers: [AppController, NotificationsController, UsersController],
-  providers: [AppService, ZohoMailService, { provide: APP_GUARD, useClass: FinancialAccessGuard }],
+  controllers: [AppController, NotificationsController, UsersController, RbacController, AccessController],
+  providers: [AppService, ZohoMailService, PermissionsService, { provide: APP_GUARD, useClass: FinancialAccessGuard }],
 })
 export class AppModule {}

@@ -30,6 +30,8 @@ import { forecastRetentionSchema } from './migrations/016-forecast-retention.js'
 import { financialClosingsSchema } from './migrations/017-financial-closings.js';
 import { userInvitationsSchema } from './migrations/018-user-invitations.js';
 import { userEmailChangeSchema } from './migrations/019-user-email-change.js';
+import { rbacSchema } from './migrations/020-rbac.js';
+import { allPermissionIds } from '../auth/permissions.catalog.js';
 
 @Injectable()
 export class DatabaseService implements OnModuleInit, OnModuleDestroy {
@@ -288,6 +290,20 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
           ['019-user-email-change'],
         );
         this.logger.log('Applied database migration 019-user-email-change.');
+      }
+      const rbacApplied = await client.query(
+        'SELECT version FROM schema_migrations WHERE version = $1', ['020-rbac'],
+      );
+      if (rbacApplied.rowCount === 0) {
+        await client.query(rbacSchema);
+        for (const permissionId of allPermissionIds) {
+          await client.query(
+            'INSERT INTO rbac_role_permissions (role_id, permission_id) VALUES ($1, $2) ON CONFLICT DO NOTHING',
+            ['admin', permissionId],
+          );
+        }
+        await client.query('INSERT INTO schema_migrations (version) VALUES ($1)', ['020-rbac']);
+        this.logger.log('Applied database migration 020-rbac.');
       }
       await client.query('COMMIT');
     } catch (error) {

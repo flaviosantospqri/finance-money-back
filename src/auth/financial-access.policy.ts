@@ -5,9 +5,6 @@ export function requireFinancialAccess(
 ): void {
   if (!user) throw new UnauthorizedException('Faça login para continuar.');
   if (user.banned) throw new ForbiddenException('Acesso da conta suspenso.');
-  if (user.role !== 'admin') {
-    throw new ForbiddenException('Usuário sem acesso aos dados financeiros.');
-  }
   if (!user.twoFactorEnabled) {
     throw new ForbiddenException('Configure a autenticação multifator.');
   }
