@@ -7,8 +7,8 @@ describe('financial API access', () => {
     expect(() => requireFinancialAccess(null)).toThrow(UnauthorizedException);
   });
 
-  it('rejects a normal user even with MFA', () => {
-    expect(() => requireFinancialAccess({ role: 'user', twoFactorEnabled: true })).toThrow(ForbiddenException);
+  it('lets an authenticated tenant user with MFA reach tenant permission checks', () => {
+    expect(() => requireFinancialAccess({ role: 'user', twoFactorEnabled: true })).not.toThrow();
   });
 
   it('requires MFA from the administrator', () => {

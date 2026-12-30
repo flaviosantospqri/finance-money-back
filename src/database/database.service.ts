@@ -32,6 +32,9 @@ import { userInvitationsSchema } from './migrations/018-user-invitations.js';
 import { userEmailChangeSchema } from './migrations/019-user-email-change.js';
 import { rbacSchema } from './migrations/020-rbac.js';
 import { allPermissionIds } from '../auth/permissions.catalog.js';
+import { tenancyFoundationSchema } from './migrations/021-tenancy-foundation.js';
+import { platformBackofficeSchema } from './migrations/022-platform-backoffice.js';
+import { TenantContext } from '../tenancy/tenant-context.js';
 
 @Injectable()
 export class DatabaseService implements OnModuleInit, OnModuleDestroy {
@@ -305,6 +308,22 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
         await client.query('INSERT INTO schema_migrations (version) VALUES ($1)', ['020-rbac']);
         this.logger.log('Applied database migration 020-rbac.');
       }
+      const tenancyApplied = await client.query(
+        'SELECT version FROM schema_migrations WHERE version = $1', ['021-tenancy-foundation'],
+      );
+      if (tenancyApplied.rowCount === 0) {
+        await client.query(tenancyFoundationSchema);
+        await client.query('INSERT INTO schema_migrations (version) VALUES ($1)', ['021-tenancy-foundation']);
+        this.logger.log('Applied database migration 021-tenancy-foundation.');
+      }
+      const platformBackofficeApplied = await client.query(
+        'SELECT version FROM schema_migrations WHERE version = $1', ['022-platform-backoffice'],
+      );
+      if (platformBackofficeApplied.rowCount === 0) {
+        await client.query(platformBackofficeSchema);
+        await client.query('INSERT INTO schema_migrations (version) VALUES ($1)', ['022-platform-backoffice']);
+        this.logger.log('Applied database migration 022-platform-backoffice.');
+      }
       await client.query('COMMIT');
     } catch (error) {
       await client.query('ROLLBACK');
@@ -322,7 +341,9 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
     sql: string,
     values: unknown[] = [],
   ): Promise<QueryResult<Row>> {
-    return this.pool.query<Row>(sql, values);
+    const tenantId = TenantContext.current();
+    if (!tenantId) return this.pool.query<Row>(sql, values);
+    return this.withTenantClient(tenantId, (client) => client.query<Row>(sql, values));
   }
 
   async transaction<Result>(
@@ -331,6 +352,24 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
     const client = await this.pool.connect();
     try {
       await client.query('BEGIN');
+      const tenantId = TenantContext.current();
+      if (tenantId) await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantId]);
+      const result = await operation(client);
+      await client.query('COMMIT');
+      return result;
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  private async withTenantClient<Result>(tenantId: string, operation: (client: PoolClient) => Promise<Result>): Promise<Result> {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantId]);
       const result = await operation(client);
       await client.query('COMMIT');
       return result;

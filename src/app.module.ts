@@ -21,6 +21,9 @@ import { UsersController } from './users/users.controller.js';
 import { PermissionsService } from './auth/permissions.service.js';
 import { RbacController } from './rbac/rbac.controller.js';
 import { AccessController } from './rbac/access.controller.js';
+import { TenancyService } from './tenancy/tenancy.service.js';
+import { TenantsController } from './tenancy/tenants.controller.js';
+import { PlatformTenantsController } from './tenancy/platform-tenants.controller.js';
 
 export const { ObserveModule, ObserveInstrument } = createObserveModule();
 
@@ -45,7 +48,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
       serviceId: 'fllatech-money-api',
     }),
   ],
-  controllers: [AppController, NotificationsController, UsersController, RbacController, AccessController],
-  providers: [AppService, ZohoMailService, PermissionsService, { provide: APP_GUARD, useClass: FinancialAccessGuard }],
+  controllers: [AppController, NotificationsController, UsersController, RbacController, AccessController, TenantsController, PlatformTenantsController],
+  providers: [AppService, ZohoMailService, PermissionsService, TenancyService, { provide: APP_GUARD, useClass: FinancialAccessGuard }],
 })
 export class AppModule {}

@@ -5,6 +5,7 @@ import { toNodeHandler } from 'better-auth/node';
 import { json, urlencoded } from 'express';
 import { AppModule, ObserveInstrument } from './app.module.js';
 import { auth } from './auth/auth.js';
+import { TenantContext } from './tenancy/tenant-context.js';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule, {
@@ -17,6 +18,7 @@ async function bootstrap() {
   app.use('/api/auth', toNodeHandler(auth));
   app.use(json({ limit: '1mb' }));
   app.use(urlencoded({ extended: true, limit: '1mb' }));
+  app.use((_req: Request, _res: Response, next: NextFunction) => TenantContext.run(next));
   const requestLogger = new Logger('HTTP');
   app.use((req: Request, res: Response, next: NextFunction) => {
     const path = req.path.replace(
