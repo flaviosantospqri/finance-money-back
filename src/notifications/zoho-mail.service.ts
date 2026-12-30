@@ -63,9 +63,9 @@ export class ZohoMailService {
       throw new ServiceUnavailableException('Could not reach Zoho Accounts.');
     }
     if (!response.ok) throw new ServiceUnavailableException(`Zoho OAuth failed (HTTP ${response.status}).`);
-    const data = await response.json() as { access_token?: string; expires_in?: number; api_domain?: string };
+    const data = await response.json() as { access_token?: string; expires_in?: number };
     if (!data.access_token) throw new ServiceUnavailableException('Zoho OAuth returned no access token.');
-    const apiDomain = data.api_domain ?? 'https://mail.zoho.com';
+    const apiDomain = (process.env.ZOHO_MAIL_API_URL ?? 'https://mail.zoho.com').replace(/\/$/, '');
     if (!/^https:\/\//i.test(apiDomain)) throw new ServiceUnavailableException('Zoho returned an invalid API domain.');
     this.token = { value: data.access_token, expiresAt: Date.now() + (data.expires_in ?? 3600) * 1000, apiDomain };
     return this.token;
