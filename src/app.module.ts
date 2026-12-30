@@ -15,6 +15,8 @@ import { InvestmentEvolutionModule } from './investment-evolution/investment-evo
 import { FinancialClosingsModule } from './financial-closings/financial-closings.module.js';
 import { ReportsModule } from './reports/reports.module.js';
 import { FinancialAccessGuard } from './auth/financial-access.guard.js';
+import { NotificationsController } from './notifications/notifications.controller.js';
+import { ZohoMailService } from './notifications/zoho-mail.service.js';
 
 export const { ObserveModule, ObserveInstrument } = createObserveModule();
 
@@ -39,7 +41,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
       serviceId: 'fllatech-money-api',
     }),
   ],
-  controllers: [AppController],
-  providers: [AppService, { provide: APP_GUARD, useClass: FinancialAccessGuard }],
+  controllers: [AppController, NotificationsController],
+  providers: [AppService, ZohoMailService, { provide: APP_GUARD, useClass: FinancialAccessGuard }],
 })
 export class AppModule {}
