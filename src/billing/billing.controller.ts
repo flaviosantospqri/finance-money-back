@@ -1,8 +1,10 @@
-import { Body, Controller, Get, Headers, Param, Post, Req } from '@nestjs/common';
+import { Body, Controller, Get, Headers, Param, Post, Req, ForbiddenException } from '@nestjs/common';
 import { fromNodeHeaders } from 'better-auth/node';
 import type { Request } from 'express';
 import { auth } from '../auth/auth.js';
 import { BillingService } from './billing.service.js';
+
+type BillingRequest = Request & { authUser?: { id: string } };
 
 @Controller('billing')
 export class BillingController {
@@ -11,6 +13,13 @@ export class BillingController {
   @Get('plans')
   plans() {
     return this.billing.listPlans();
+  }
+
+  @Get('me/status')
+  statusForCurrentUser(@Req() request: BillingRequest) {
+    const userId = request.authUser?.id;
+    if (!userId) throw new ForbiddenException('Sessão autenticada não disponível.');
+    return this.billing.statusForUser(userId);
   }
 
   @Post('signups')

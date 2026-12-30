@@ -21,12 +21,16 @@ export class FinancialAccessGuard implements CanActivate {
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const request = context.switchToHttp().getRequest<Request>();
-    if (request.method === 'GET' && request.path === '/') return true;
-    if (request.path === '/billing/plans' || request.path === '/billing/signups' || request.path === '/billing/webhooks/mercadopago' || /^\/billing\/signups\/[0-9a-f-]+\/status$/i.test(request.path)) return true;
+    // Reverse proxies can preserve the public /api prefix and may append a
+    // trailing slash. Authorization must compare the same canonical route in
+    // both direct and proxied deployments.
+    const path = request.path.replace(/^\/api(?=\/)/, '').replace(/\/+$/, '') || '/';
+    if (request.method === 'GET' && path === '/') return true;
+    if (path === '/billing/plans' || path === '/billing/signups' || path === '/billing/webhooks/mercadopago' || /^\/billing\/signups\/[0-9a-f-]+\/status$/i.test(path)) return true;
     if (
-      (request.method === 'GET' && request.path === '/users/invitations/validate') ||
-      (request.method === 'POST' && request.path === '/users/invitations/accept') ||
-      (request.method === 'POST' && request.path === '/users/email-change/verify')
+      (request.method === 'GET' && path === '/users/invitations/validate') ||
+      (request.method === 'POST' && path === '/users/invitations/accept') ||
+      (request.method === 'POST' && path === '/users/email-change/verify')
     ) return true;
 
     const identity = await auth.api.getSession({
@@ -44,15 +48,18 @@ export class FinancialAccessGuard implements CanActivate {
     (request as Request & { authUser?: { id: string; name?: string; email?: string; role?: string } }).authUser = {
       id: user.id, name: identity?.user.name, email: identity?.user.email, role: user.role,
     };
-    if (request.path.startsWith('/platform/')) {
-      const platformPermission = platformPermissionForRequest(request.method, request.path);
+    // Authenticated users without a provisioned tenant still need to see the
+    // state of their own billing signup and retry server-side reconciliation.
+    if (request.method === 'GET' && path === '/billing/me/status') return true;
+    if (path.startsWith('/platform/')) {
+      const platformPermission = platformPermissionForRequest(request.method, path);
       if (!platformPermission || !platformRoleHasPermission(user.role, platformPermission)) throw new ForbiddenException('Acesso exclusivo a operadores da plataforma Fllatech.');
-      if (request.path === '/platform/support-session/current' || request.path === '/platform/support-session/overview') {
+      if (path === '/platform/support-session/current' || path === '/platform/support-session/overview') {
         const supportToken = request.header('x-support-session');
         if (!supportToken || !/^[a-f0-9]{64}$/i.test(supportToken)) throw new UnauthorizedException('Sessão de suporte ausente ou inválida.');
         const { rows } = await this.tenancy.validateSupportSession(user.id, supportToken);
         if (!rows[0]) throw new ForbiddenException('Sessão de suporte expirada ou encerrada.');
-        if (request.path === '/platform/support-session/overview') {
+        if (path === '/platform/support-session/overview') {
           if (request.method !== 'GET') throw new ForbiddenException('A sessão de suporte é somente leitura.');
           TenantContext.set(rows[0].tenant_id);
           (request as Request & { supportTenantId?: string }).supportTenantId = rows[0].tenant_id;
@@ -60,7 +67,7 @@ export class FinancialAccessGuard implements CanActivate {
       }
       return true;
     }
-    if (request.method === 'GET' && request.path === '/tenants/mine') return true;
+    if (request.method === 'GET' && path === '/tenants/mine') return true;
     const tenantId = request.header('x-tenant-id');
     const supportToken = request.header('x-support-session');
     if (supportToken) {
@@ -78,8 +85,8 @@ export class FinancialAccessGuard implements CanActivate {
     }
     const membership = await this.tenancy.requireMembership(user.id, tenantId);
     TenantContext.set(membership.tenantId);
-    if (request.method === 'GET' && request.path === '/access/me') return true;
-    const permission = permissionForRequest(request.method, request.path);
+    if (request.method === 'GET' && path === '/access/me') return true;
+    const permission = permissionForRequest(request.method, path);
     const grants = await this.tenancy.permissionsForMembership(membership);
     if (!permission || !grants.includes(permission)) {
       throw new ForbiddenException('Você não tem permissão para executar esta operação.');

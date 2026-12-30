@@ -182,6 +182,21 @@ export class BillingService implements OnModuleInit {
     return { status: row.status, tenantReady: row.status === 'active', planId: row.plan_id, billingCycle: row.billing_cycle };
   }
 
+  async statusForUser(userId: string) {
+    const result = await this.database.query<SignupRow>(`SELECT id,user_id,email,customer_name,plan_id,billing_cycle,status,tenant_id,mercadopago_preapproval_id
+      FROM billing_signups WHERE user_id=$1 ORDER BY created_at DESC LIMIT 1`, [userId]);
+    const signup = result.rows[0];
+    if (!signup) return { status: 'none', tenantReady: false };
+    let reconciliationAvailable = true;
+    if (signup.status !== 'active' && signup.mercadopago_preapproval_id) {
+      try { await this.reconcileSubscription(signup); }
+      catch { reconciliationAvailable = false; }
+    }
+    const latest = await this.database.query<SignupRow>('SELECT id,user_id,email,customer_name,plan_id,billing_cycle,status,tenant_id,mercadopago_preapproval_id FROM billing_signups WHERE id=$1 LIMIT 1', [signup.id]);
+    const row = latest.rows[0];
+    return { status: row?.status ?? signup.status, tenantReady: row?.status === 'active' && Boolean(row.tenant_id), planId: signup.plan_id, billingCycle: signup.billing_cycle, reconciliationAvailable };
+  }
+
   async handleWebhook(signature: string | undefined, requestId: string | undefined, dataId: string | undefined, body: Record<string, unknown>) {
     this.assertConfigured();
     if (!verifyMercadoPagoSignature(signature, requestId, dataId, this.webhookSecret)) throw new UnauthorizedException('Assinatura do webhook do Mercado Pago inválida.');
